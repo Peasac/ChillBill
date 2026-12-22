@@ -7,7 +7,7 @@
   - [x] `erp_mock`: PASS, round 0 (2026-12-23)
   - [x] `agents`: PASS after fix round 1 (2026-12-23)
   - [x] `tasks`: PASS after fix round 1 (2026-12-23)
-  - [ ] `ui`: FAIL (1 major), fix round 1 running
+  - [ ] `ui`: fix round 1 done, re-verification running
   - [ ] `gate`: FAIL (8 major), fix round 1 running
   - [ ] `evals`: FAIL (3 major), fix round 1 running
 - [ ] Phase 3: integration and e2e

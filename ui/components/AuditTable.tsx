@@ -88,7 +88,7 @@ function GapRow({ gap, badSeq }: { gap: Gap; badSeq: number | null }) {
   const { from, to } = gap;
   return (
     <tr id={`seq-${from}`} className="bad">
-      <th scope="row" className="right">
+      <th scope="row" className="right nowrap">
         {to === null || to === from ? from : `${from} to ${to}`}
       </th>
       <td colSpan={6}>
