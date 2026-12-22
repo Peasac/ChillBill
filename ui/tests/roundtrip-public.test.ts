@@ -1,4 +1,5 @@
 /** The built app with password and sandbox switched on, against the stub of the public gate. */
+import { request } from "node:http";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { launch, startApp, type App } from "./app";
 import { startStubGate, type StubGate } from "./stub-gate";
@@ -216,3 +217,28 @@ test("in production the app does not start without its secrets", async () => {
   expect(code).toBe(1);
   expect(output).toContain("GATE_SERVICE_TOKEN");
 }, 60_000);
+
+test("an endless upload without a length is refused early", async () => {
+  const form = { "Content-Type": "application/x-www-form-urlencoded", "Transfer-Encoding": "chunked" };
+  const total = 100_000_000;
+  const chunk = Buffer.alloc(64_000, "x");
+  let sent = 0;
+  const status = await new Promise<number | string>((resolve) => {
+    const upload = request(`${app.base}/api/login`, { method: "POST", headers: form }, (reply) => {
+      resolve(reply.statusCode ?? 0);
+      upload.destroy();
+    });
+    upload.on("error", (error) => resolve(error.message));
+    const more = () => {
+      while (sent < total && !upload.destroyed) {
+        sent += chunk.length;
+        if (!upload.write(chunk)) return void upload.once("drain", more);
+      }
+      upload.end();
+    };
+    more();
+  });
+  expect(status).toBe(413);
+  expect(sent).toBeLessThan(total / 2);
+  expect((await fetch(`${app.base}/health`)).status).toBe(200);
+});

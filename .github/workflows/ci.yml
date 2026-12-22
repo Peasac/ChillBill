@@ -101,7 +101,7 @@ jobs:
             echo "$name=$value" >> "$GITHUB_ENV"
           done
       - run: docker compose -f deploy/compose.prod.yml up -d --wait --wait-timeout 180
-      - run: uv run --no-sync python deploy/smoke.py
+      - run: uv run --no-sync python deploy/smoke.py --expect-sandbox
       - run: docker image ls --filter "reference=chillbill-*"
       - if: failure()
         run: |

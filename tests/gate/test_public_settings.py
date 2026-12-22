@@ -61,6 +61,8 @@ NO_CAP = {"LLM_DAILY_CALL_CAP": "", "LLM_DAILY_BUDGET_USD": "5"}
         ({"LLM_DAILY_CALL_CAP": "1.5"}, "whole number"),
         (NO_CAP, "above 0"),
         ({**NO_CAP, "LLM_PRICE_IN_PER_M": "1"}, "above 0"),
+        # Also with a call cap: the budget would look active and never stop anything.
+        ({"LLM_DAILY_CALL_CAP": "500", "LLM_DAILY_BUDGET_USD": "5"}, "above 0"),
         ({"LLM_DAILY_BUDGET_USD": "inf"}, "LLM_DAILY_BUDGET_USD must be"),
         ({"ALLOW_MODE_OVERRIDE": "1"}, "ALLOW_MODE_OVERRIDE"),
         ({"SANDBOX_MODE": "1"}, "AGENT_MODEL"),

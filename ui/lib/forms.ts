@@ -1,6 +1,7 @@
 /** Plain HTML forms: they work without scripts and answer with a redirect. */
 import type { NextRequest } from "next/server";
 import { protection, type Protection } from "./access";
+import { readBody } from "./body";
 import { GateError } from "./errors";
 import { answer, assertSameOrigin } from "./proxy";
 
@@ -8,14 +9,14 @@ const FORM = /^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i;
 const MAX_FORM = 10_000;
 
 export async function readField(request: NextRequest, name: string): Promise<string> {
-  if (!FORM.test(request.headers.get("Content-Type") ?? "")) {
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!FORM.test(type)) {
     throw new GateError("invalid", 415, "Send this as a form.");
   }
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM) {
-    throw new GateError("invalid", 413, "The form is too large.");
-  }
+  const body = await readBody(request, MAX_FORM);
   try {
-    const value = (await request.formData()).get(name);
+    const form = await new Response(body, { headers: { "Content-Type": type } }).formData();
+    const value = form.get(name);
     return typeof value === "string" ? value : "";
   } catch {
     throw new GateError("invalid", 400, "The form could not be read.");

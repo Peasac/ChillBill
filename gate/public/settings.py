@@ -147,15 +147,20 @@ class Settings:
                 )
         elif self.service_token == self.agent_token:
             problems.append("an agent must not hold the token that can approve")
+        priced = self.price_in > 0 < self.price_out
+        if self.budget_usd and not priced:
+            # Every call would count as free, so the budget would never run out.
+            problems.append(
+                "LLM_DAILY_BUDGET_USD needs LLM_PRICE_IN_PER_M and "
+                "LLM_PRICE_OUT_PER_M above 0"
+            )
         if not self.production:
             return problems
         if env.get("ALLOW_MODE_OVERRIDE") == "1":
             problems.append("production does not allow ALLOW_MODE_OVERRIDE=1")
-        priced = self.budget_usd is not None and self.price_in > 0 < self.price_out
-        if self.call_cap is None and not priced:
+        if self.call_cap is None and self.budget_usd is None:
             problems.append(
-                "production needs LLM_DAILY_CALL_CAP, or LLM_DAILY_BUDGET_USD with "
-                "LLM_PRICE_IN_PER_M and LLM_PRICE_OUT_PER_M above 0"
+                "production needs LLM_DAILY_CALL_CAP or LLM_DAILY_BUDGET_USD"
             )
         if self.sandbox and not env.get("AGENT_MODEL"):
             problems.append("SANDBOX_MODE needs AGENT_MODEL for the demo")

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 
+from gate.public import access
 from gate.public.access import CLIENT_HEADER, SERVICE_HEADER
 from tests.gate.public_env import (
     ACCEPT,
@@ -146,6 +149,30 @@ def test_mcp_takes_one_small_json_message_by_post(service: Service) -> None:
     assert post("/mcp", json=large, headers=headers).status_code == 413
     chunks = (b"y" * 100_000 for _ in range(4))
     assert post("/mcp", content=chunks, headers=headers).status_code == 413
+
+
+def test_a_slow_sender_is_cut_off_and_holds_no_sandbox(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(access, "BODY_TIMEOUT_S", 0.5)
+    sandbox = service.app.sandbox
+    assert sandbox is not None
+    busy: list[int] = []
+
+    def trickle() -> Iterator[bytes]:
+        for _ in range(8):
+            yield b" "
+            time.sleep(0.2)
+            busy.append(len(sandbox._busy))
+
+    headers = dict([*ACCEPT, ("X-Session-Id", service.new_session())])
+    try:
+        status = service.http.post("/mcp", content=trickle(), headers=headers)
+        assert status.status_code == 408
+    except httpx.TransportError:
+        pass  # The server may close the connection before the client reads the answer.
+    assert busy and not any(busy)
+    assert service.http.get("/health").status_code == 200
 
 
 def test_limits_follow_the_proxy_header_not_x_forwarded_for(tmp_path: Path) -> None:

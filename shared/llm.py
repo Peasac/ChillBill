@@ -128,10 +128,11 @@ class _HttpClient:
         )
 
     def _post(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
-        if _guard is not None:
-            _guard()
         error = "no attempt made"
         for _ in range(3):
+            # Each attempt counts: a provider may bill one that failed or timed out.
+            if _guard is not None:
+                _guard()
             try:
                 reply = self._http.post(url, json=body, headers=headers)
             except httpx.TransportError as exc:

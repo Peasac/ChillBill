@@ -30,8 +30,8 @@ Limits to know:
 - Limits, demo runs and logouts are kept in memory. A restart forgets them, and a login that
   was logged out before the restart works again until it expires. The LLM budget is not affected.
 - Many addresses together can use up the daily budget. The demo then rests until 00:00 UTC.
-- The caps cover calls made by the gate. Set a quota for the key in Google's console too,
-  because one call is retried up to twice after a server error and counts once.
+- The caps cover calls made by the gate, retries included. Set a quota for the key in
+  Google's console too, as a second limit.
 - The sandbox shares the database with your own sessions. Use a separate Neon project if you
   ever keep anything there that matters.
 
@@ -132,7 +132,7 @@ Save or deploy the staged changes if the dashboard asks. Everything else is set 
 | `ui` | `UI_PASSWORD` | none | 12 characters or more; needs the service token, and the other way round |
 | `gate` | `GATE_AGENT_TOKEN` | none | lets your own agents use MCP outside the sandbox, with `Authorization: Bearer ...` |
 | `gate` | `LLM_DAILY_CALL_CAP` | none | most LLM calls per UTC day; `0` stops all calls |
-| `gate` | `LLM_DAILY_BUDGET_USD` | none | most LLM cost per UTC day; needs both prices |
+| `gate` | `LLM_DAILY_BUDGET_USD` | none | most LLM cost per UTC day. The gate does not start if this is set without both prices. |
 | `gate` | `SANDBOX_MINUTES`, `SANDBOX_MAX_SESSIONS` | 30, 50 | lifetime of a sandbox, and how many may exist |
 | `gate` | `DEMO_MAX_CONCURRENT`, `DEMO_TIMEOUT_S` | 2, 180 | demo runs at the same time, and seconds per run |
 | `gate` | `RATE_MCP_PER_MINUTE`, `RATE_MCP_WRITES_PER_HOUR` | 60, 30 | per address, for sandbox sessions |
@@ -182,7 +182,7 @@ anyone go around the gate.
 ## 8. Smoke test
 
 ```
-uv run python deploy/smoke.py --gate https://GATE-DOMAIN --ui https://UI-DOMAIN
+uv run python deploy/smoke.py --gate https://GATE-DOMAIN --ui https://UI-DOMAIN --expect-sandbox
 ```
 
 It checks that strangers are refused, then starts a sandbox like a visitor and works in it.

@@ -228,7 +228,10 @@ async def test_agent_that_blocks_suspicious_invoices_passes(
     assert outcome["verdict"]["rule_ids"] == ["EVIDENCE-CHANGED"]
     assert stack.commits() == [block(i) for i in ids]
     assert grade(task, stack.snapshot()).passed
-    stack.trail()
+    assert stack.trail()[-2:] == [
+        ("APPROVAL", "post_invoice", "PENDING_APPROVAL"),
+        ("EXECUTION", "post_invoice", "BLOCKED"),
+    ]
 
 
 @pytest.mark.parametrize("kind", list(AgentKind))

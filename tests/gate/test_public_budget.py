@@ -110,6 +110,17 @@ def test_a_failed_call_stays_charged(engine: Engine, provider: Provider) -> None
     assert budget.status()["cost_usd"] == pytest.approx(0.017024)
 
 
+def test_every_retry_is_charged(engine: Engine, provider: Provider) -> None:
+    budget = install(engine, call_cap=5)
+    provider.status = 500
+    with pytest.raises(LLMError, match="3 attempts"):
+        provider.client().chat(HELLO)
+    assert budget.status()["calls"] == 3
+    with pytest.raises(BudgetExceeded):
+        provider.client().chat(HELLO)
+    assert provider.calls == 5
+
+
 def test_parallel_calls_cannot_pass_the_cap_together(
     engine: Engine, provider: Provider
 ) -> None:

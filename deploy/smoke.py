@@ -80,6 +80,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gate", default="http://localhost:8000")
     parser.add_argument("--ui", default="http://localhost:3000")
+    parser.add_argument(
+        "--expect-sandbox",
+        action="store_true",
+        help="fail if the public deployment offers no sandbox",
+    )
     args = parser.parse_args()
     gate, ui = args.gate.rstrip("/"), args.ui.rstrip("/")
 
@@ -92,7 +97,9 @@ def main() -> None:
         session = f"smoke-{uuid.uuid4().hex[:12]}"
         public = http.get(f"{gate}/audit/verify").status_code == 401
         if public:
-            if not check_strangers(http, gate, ui):
+            sandbox = check_strangers(http, gate, ui)
+            check("sandbox offered", sandbox or not args.expect_sandbox)
+            if not sandbox:
                 print("The sandbox is off, so the rest cannot be checked from outside.")
                 return
             session = start_sandbox(http, ui)

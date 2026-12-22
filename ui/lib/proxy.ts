@@ -1,5 +1,6 @@
 /** Building blocks for the route handlers that stand between the browser and the gate. */
 import type { NextRequest } from "next/server";
+import { readBody } from "./body";
 import { isDict, type ApprovalAction } from "./contracts";
 import { GateError } from "./errors";
 import { hasVisibleText } from "./format";
@@ -9,6 +10,8 @@ import { resolveAccess } from "./access";
 const PASSED_ON = ["Content-Type", "Content-Disposition"];
 const MAX_NAME = 200;
 const MAX_COMMENT = 4000;
+/** Room for the longest name and comment, with every character escaped. */
+const MAX_DECISION = 64_000;
 
 function sessionOf(request: NextRequest): string {
   return resolveAccess(request.headers, (name) => request.cookies.get(name)?.value).session;
@@ -98,6 +101,15 @@ export function assertSameOrigin(request: Request): void {
   if (!allowed) throw new GateError("forbidden", 403, "Cross-site requests are not allowed.");
 }
 
+async function readJson(request: Request): Promise<unknown> {
+  const body = await readBody(request, MAX_DECISION);
+  try {
+    return JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return null;
+  }
+}
+
 function parseAction(body: unknown): ApprovalAction {
   const name = isDict(body) && typeof body.resolved_by === "string" ? body.resolved_by.trim() : "";
   const comment = isDict(body) && typeof body.comment === "string" ? body.comment.trim() : "";
@@ -114,7 +126,7 @@ export function proxyDecision(request: NextRequest, rawId: string, verb: "approv
     if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
       throw new GateError("invalid", 415, "Send the decision as JSON.");
     }
-    const action = parseAction(await request.json().catch(() => null));
+    const action = parseAction(await readJson(request));
     return forward(request, `${approvalPath(rawId)}/${verb}`, { body: action });
   });
 }

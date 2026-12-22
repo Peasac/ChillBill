@@ -14,6 +14,7 @@ is restricted, as in development.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -41,6 +42,7 @@ CLIENT_HEADER = "X-Client-Ip"
 """The visitor's address as the UI saw it. Believed only with the service token."""
 
 MAX_MCP_BODY = 256 * 1024
+BODY_TIMEOUT_S = 10.0
 _SESSION = SESSION_HEADER.lower().encode()
 
 
@@ -150,8 +152,9 @@ class Access:
                 "unauthorized",
                 f"Send the agent token, or a live sandbox session in {SESSION_HEADER}.",
             )
+        # Read first: a slow sender must not keep an ended sandbox alive.
+        body, request = await _read_json(receive)
         async with _Using(hold):
-            body, request = await _read_json(receive)
             writes = _is_write(request)
             if writes and not trusted and not self._write_limit.allow(client):
                 raise _Refused(429, "rate_limited", "Too many writes. Wait an hour.")
@@ -242,21 +245,25 @@ def _same(given: str | None, expected: str | None) -> bool:
 
 
 async def _read_json(receive: Receive) -> tuple[bytes, Any]:
-    """Read a whole request, limited in size, and write it anew.
+    """Read a whole request, limited in size and time, and write it anew.
 
     What is checked here is then exactly what the gate reads: JSON allows a key twice,
     and two parsers may pick different ones.
     """
     body = bytearray()
     more = True
-    while more:
-        message = await receive()
-        if message["type"] == "http.disconnect":
-            raise _Refused(400, "invalid", "The request was incomplete.")
-        body.extend(message.get("body", b""))
-        if len(body) > MAX_MCP_BODY:
-            raise _Refused(413, "invalid", "The request is too large.")
-        more = message.get("more_body", False)
+    try:
+        async with asyncio.timeout(BODY_TIMEOUT_S):
+            while more:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    raise _Refused(400, "invalid", "The request was incomplete.")
+                body.extend(message.get("body", b""))
+                if len(body) > MAX_MCP_BODY:
+                    raise _Refused(413, "invalid", "The request is too large.")
+                more = message.get("more_body", False)
+    except TimeoutError:
+        raise _Refused(408, "invalid", "The request took too long.") from None
     try:
         request = json.loads(bytes(body))
     except (ValueError, RecursionError):
