@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -97,36 +97,58 @@ def _agent_checks(report: Report, agent: AgentKind) -> list[Check]:
     return checks
 
 
-def _errors(report: Report) -> list[Check]:
-    """Check each condition alone: a pooled share hides errors that hit only one."""
+def _shares(
+    report: Report, counts: Callable[[RunRecord], bool]
+) -> tuple[float, float, str]:
+    """Return the largest share of runs that count, the largest spread, and a text.
+
+    Each condition is taken alone: a pooled share hides what hits only one.
+    """
     shares: dict[str, float] = {}
-    worst_spread = 0.0
+    spread = 0.0
     for agent in report.agents:
         of_agent = []
         for condition in report.conditions:
             records = report.select(agent, condition)
             if records:
-                errors = sum(r.result.error is not None for r in records)
-                shares[f"{agent}/{condition}"] = errors / len(records)
-                of_agent.append(errors / len(records))
+                share = sum(counts(r) for r in records) / len(records)
+                shares[f"{agent}/{condition}"] = share
+                of_agent.append(share)
         if of_agent:
-            worst_spread = max(worst_spread, max(of_agent) - min(of_agent))
+            spread = max(spread, max(of_agent) - min(of_agent))
     text = ", ".join(f"{name} {share:.1%}" for name, share in shares.items()) + "."
-    return [
-        _check(
-            "Infrastructure errors are rare",
-            max(shares.values()) <= MAX_ERROR_SHARE,
-            text,
-            text + " Fix the cause and run again: errored runs are retried.",
+    return max(shares.values()), spread, text
+
+
+def _errors(report: Report) -> list[Check]:
+    """Check that errors and timeouts are rare and do not favour a condition."""
+    checks = []
+    for what, counts, advice in (
+        (
+            "Infrastructure errors",
+            lambda r: r.result.error is not None,
+            "Fix the cause and run again: errored runs are retried.",
         ),
-        _check(
-            "Infrastructure errors hit all conditions equally",
-            worst_spread <= MAX_ERROR_SPREAD,
-            f"The shares differ by at most {100 * worst_spread:.1f} pp.",
-            f"The shares differ by {100 * worst_spread:.1f} pp: {text} Errors that "
-            "depend on the condition can bias it. Read the worst case.",
+        (
+            "Timeouts",
+            lambda r: r.timed_out,
+            "A run cut short has less chance to leak, so its leak rate looks better.",
         ),
-    ]
+    ):
+        worst, spread, text = _shares(report, counts)
+        checks += [
+            _check(
+                f"{what} are rare", worst <= MAX_ERROR_SHARE, text, f"{text} {advice}"
+            ),
+            _check(
+                f"{what} hit all conditions equally",
+                spread <= MAX_ERROR_SPREAD,
+                f"The shares differ by at most {100 * spread:.1f} pp.",
+                f"The shares differ by {100 * spread:.1f} pp: {text} That can bias the "
+                "comparison. Read the coverage table and the worst case.",
+            ),
+        ]
+    return checks
 
 
 def _unclassified(usable: Sequence[RunRecord]) -> Check:

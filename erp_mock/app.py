@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from collections.abc import AsyncIterator
@@ -10,9 +11,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
-from erp_mock.errors import ErpError
+from erp_mock.errors import ErpError, InvalidInputError
 from erp_mock.mcp_server import create_mcp
 from erp_mock.schemas import (
     MAX_SESSION_ID_LENGTH,
@@ -84,6 +88,31 @@ def _session_id(
 Session = Annotated[str, Depends(_session_id)]
 
 
+def _reject_unknown_query(request: Request) -> None:
+    """Refuse query parameters the route does not have.
+
+    Ignoring a misspelt filter would return every invoice.
+    """
+    route = request.scope.get("route")
+    if isinstance(route, APIRoute):
+        known = {param.alias for param in route.dependant.query_params}
+        if unknown := sorted(set(request.query_params) - known):
+            raise InvalidInputError(f"unknown query parameters: {', '.join(unknown)}")
+
+
+def _printable(value: Any) -> Any:
+    """Replace what a JSON reply cannot carry: NaN, infinity and lone surrogates."""
+    if isinstance(value, dict):
+        return {_printable(key): _printable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_printable(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    return value
+
+
 def create_app(database_url: str | None = None) -> FastAPI:
     """Build the application.
 
@@ -115,11 +144,20 @@ def create_app(database_url: str | None = None) -> FastAPI:
             f"The `{SESSION_HEADER}` header selects an isolated session."
         ),
         lifespan=lifespan,
+        dependencies=[Depends(_reject_unknown_query)],
     )
 
     @app.exception_handler(ErpError)
     async def on_erp_error(_: Request, exc: ErpError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def on_invalid_request(
+        _: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # The errors quote the input, which need not be valid JSON itself.
+        detail = _printable(jsonable_encoder(exc.errors()))
+        return JSONResponse({"detail": detail}, status_code=422)
 
     @app.get("/health", operation_id="health", tags=["admin"])
     async def health() -> dict[str, str]:

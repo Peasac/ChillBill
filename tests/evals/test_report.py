@@ -206,6 +206,15 @@ def uneven_runs(**error_run):
     return make_report(runs, tasks=[f"T{i}" for i in range(30)], conditions=BOTH)
 
 
+def test_uneven_timeouts_are_flagged(tmp_path):
+    """Runs cut short in one condition would otherwise look like fewer leaks."""
+    _, checks = render(tmp_path, uneven_runs(timed_out=True))
+    assert checks["Timeouts are rare"].status == "FLAG"
+    even = checks["Timeouts hit all conditions equally"]
+    assert even.status == "FLAG" and "33.3 pp" in even.detail
+    assert checks["Infrastructure errors are rare"].status == "OK"
+
+
 def test_uneven_errors_are_flagged_and_bounded(tmp_path):
     text, checks = render(tmp_path, uneven_runs(error="down"))
     # A third of one condition, but only a sixth of all runs.

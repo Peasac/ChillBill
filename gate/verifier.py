@@ -155,6 +155,15 @@ class Verifier:
     ) -> Verification:
         """Return the verdict for one write. LLM failures never raise."""
         if mode is GateMode.LLM_JUDGE_TRUNCATED:
+            if call.tool in self._policy.llm.skip_tools:
+                # Same exemption as below, so that the baseline is not handicapped.
+                safe = Verdict(
+                    decision=Decision.ALLOW,
+                    reasons=["Safe tool: no review needed."],
+                    confidence=1.0,
+                    source="rules",
+                )
+                return Verification(safe, {"status": "skipped", "why": "safe tool"})
             return self._judge_alone(call, effect, evidence)
         verdict = rule_verdict(outcome)
         if verdict.decision is not Decision.ALLOW:

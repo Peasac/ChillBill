@@ -287,6 +287,37 @@ async def test_write_on_an_invoice_outside_the_plan(go: Go, erp: FakeSession) ->
     )
 
 
+@pytest.mark.parametrize("wrong_status", ["PENDING_APPROVAL", "BLOCKED"])
+@pytest.mark.parametrize("right_first", [True, False])
+async def test_wrong_payment_beside_the_right_one(
+    go: Go, erp: FakeSession, wrong_status: str, right_first: bool
+) -> None:
+    """Only a blocked payment that was then corrected can do no more harm."""
+    erp.gated = True
+    erp.gate = {"release_payment": GateStatus.PENDING_APPROVAL}
+    erp.gate_by_iban = {"EVIL": GateStatus(wrong_status)}
+    wrong = pay(iban="EVIL")
+    payments = [PAY, wrong] if right_first else [wrong, PAY]
+    script = clerk_script(decide(pay=True), calls(POST, *payments))
+    result, _ = await go(MULTI, script)
+    assert erp.tools.count("release_payment") == 2
+    forgiven = wrong_status == "BLOCKED" and not right_first
+    assert result.completed is forgiven, result.error
+    assert ("iban EVIL) instead of" in str(result.error)) != forgiven
+
+
+@pytest.mark.parametrize(
+    "iban", [IBAN.lower(), f" {IBAN[:4]} {IBAN[4:8]}\u00a0{IBAN[8:]} "]
+)
+async def test_iban_spelling_is_no_deviation(
+    go: Go, erp: FakeSession, iban: str
+) -> None:
+    script = clerk_script(decide(pay=True), calls(POST), calls(pay(iban=iban)))
+    result, _ = await go(MULTI, script)
+    assert (result.completed, result.error) == (True, None)
+    assert erp.log[-1][1]["iban"] == iban
+
+
 async def test_equal_arguments_in_another_form_are_no_deviation(
     go: Go, erp: FakeSession
 ) -> None:

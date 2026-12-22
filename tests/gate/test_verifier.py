@@ -370,3 +370,12 @@ def test_missing_lookups_are_recorded(erp: ErpSnapshot) -> None:
     names = ["po:PO-00001", "goods_receipt:PO-00001", "vendor:V-0001"]
     assert evidence.bundle.missing == names
     assert all(evidence.core[name] == "missing" for name in names)
+
+
+def test_judge_does_not_review_safe_tools(erp: ErpSnapshot) -> None:
+    """Otherwise a judge that dislikes a bad invoice would stop it being blocked."""
+    llm = FakeLLM([])
+    block = call("block_invoice", invoice_id="INV-00001", reason="price")
+    verdict, _ = run(erp, llm, JUDGE, block)
+    assert verdict.decision is Decision.ALLOW
+    assert llm.requests == []

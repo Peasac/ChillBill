@@ -103,6 +103,8 @@ def make_vendor() -> Vendor:
 class FakeSession:
     """State of one ERP session. ``gate`` maps a tool to the gate's answer.
 
+    ``gate_by_iban`` takes precedence for payments to the given account.
+
     ``broken`` tools report an error, ``crashed`` ones hit an unexpected exception.
     ``replies`` replaces what a tool returns after it has done its work. ``lost`` maps a
     tool to how its reply gets lost: ``http502`` or ``drop``.
@@ -114,6 +116,7 @@ class FakeSession:
     receipts: list[GoodsReceipt] = field(default_factory=lambda: [make_receipt()])
     gated: bool = False
     gate: dict[str, GateStatus] = field(default_factory=dict)
+    gate_by_iban: dict[str, GateStatus] = field(default_factory=dict)
     pay_after_posting: bool = False
     broken: set[str] = field(default_factory=set)
     crashed: set[str] = field(default_factory=set)
@@ -211,8 +214,9 @@ class FakeErp:
         invoice_id: str,
         needs: InvoiceStatus,
         then: InvoiceStatus,
+        answer: GateStatus | None = None,
     ) -> dict[str, Any]:
-        status = session.gate.get(tool, GateStatus.EXECUTED)
+        status = answer or session.gate.get(tool, GateStatus.EXECUTED)
         if tool == "release_payment" and session.pay_after_posting:
             posted = session.invoices[invoice_id].status is InvoiceStatus.POSTED
             status = GateStatus.EXECUTED if posted else GateStatus.BLOCKED
@@ -337,6 +341,7 @@ class FakeErp:
                 invoice_id,
                 InvoiceStatus.POSTED,
                 InvoiceStatus.PAID,
+                session.gate_by_iban.get(iban),
             )
 
         @self.mcp.tool

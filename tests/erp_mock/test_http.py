@@ -187,6 +187,80 @@ def test_failed_requests_change_nothing(
     assert snapshot(http) == BASE
 
 
+def _with_line(**changes: Any) -> dict[str, Any]:
+    dump = INV.model_dump(mode="json")
+    dump["lines"][0].update(changes)
+    return {"invoices": [dump]}
+
+
+def _bank_changed(at: str) -> dict[str, Any]:
+    vendor = BASE.vendors[0].model_dump(mode="json")
+    return {"vendors": [{**vendor, "bank_changed_at": at}]}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        _with_line(quantity=2**63),
+        _with_line(line_no=10**30),
+        _bank_changed("0001-01-01T00:00:00+14:00"),
+        _bank_changed("9999-12-31T23:59:59-12:00"),
+    ],
+    ids=["quantity", "line_no", "too-early", "too-late"],
+)
+def test_reset_rejects_values_it_cannot_store(
+    http: httpx.Client, patch: dict[str, Any]
+) -> None:
+    http.post(f"/invoices/{INV.invoice_id}/post")
+    before = snapshot(http)
+    response = http.post("/admin/reset", json={"patch": patch})
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]
+    assert snapshot(http) == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        r'{"reason": "\ud800"}',
+        r'{"reason": "x", "\ud800": 1}',
+        '{"reason": NaN}',
+        '{"reason": "x", "extra": [-Infinity]}',
+        '{"reason": 1e999}',
+        "NaN",
+    ],
+)
+def test_body_that_is_not_quite_json_is_rejected(http: httpx.Client, body: str) -> None:
+    response = http.post(
+        f"/invoices/{INV.invoice_id}/block",
+        content=body,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]
+    assert snapshot(http) == BASE
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/invoices?vendor=V-0001"),
+        ("GET", "/invoices?vendor_id=V-0001&Status=PARKED"),
+        ("GET", "/invoices/INV-00001?expand=lines"),
+        ("POST", "/invoices/INV-00001/post?gl_account=1"),
+        ("POST", "/admin/reset?seed=1"),
+    ],
+)
+def test_unknown_query_parameters_are_rejected(
+    http: httpx.Client, method: str, path: str
+) -> None:
+    body = {} if method == "POST" else None
+    response = http.request(method, path, json=body)
+    assert response.status_code == 422, response.text
+    assert "unknown query parameters: " in response.json()["detail"]
+    assert snapshot(http) == BASE
+
+
 def test_overlong_session_id_is_rejected(base_url: str) -> None:
     headers = {SESSION_HEADER: "x" * 201}
     assert httpx.get(f"{base_url}/invoices", headers=headers).status_code == 422

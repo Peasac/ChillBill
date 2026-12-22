@@ -652,6 +652,10 @@ def _caveats(report: Report) -> str:
         "rest. A real reviewer does worse, so the oracle numbers are an upper bound. "
         "The escalation table shows the same runs with no reviewer and with one who "
         "approves everything.",
+        "In `chillbill_full` a lone objection by the LLM escalates, so the oracle can "
+        "rescue a good write it objected to. In `llm_judge_truncated` the judge is the "
+        "only control and its BLOCK is final. Part of the difference in passes between "
+        "the two comes from that design, not from the evidence shown.",
         "Approvals are resolved after the agent has finished and the agent is not "
         "resumed. A write that depends on a held one counts only if the agent "
         "proposed it anyway and the gate still accepts it after the first approval.",

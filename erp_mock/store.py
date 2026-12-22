@@ -303,8 +303,9 @@ class ErpStore:
         try:
             with self._guard, self._engine.begin() as conn:
                 yield conn
-        except DataError as exc:
-            # For example a NUL character, which Postgres cannot store.
+        except (DataError, OverflowError) as exc:
+            # For example a NUL character, which Postgres cannot store, or an integer
+            # over 64 bits, which SQLite reports as an OverflowError.
             raise InvalidInputError("a value cannot be stored") from exc
 
     @contextmanager
@@ -355,7 +356,8 @@ class ErpStore:
         """Replace the session's data with the base data for ``seed`` plus ``patch``."""
         try:
             snapshot = build_snapshot(seed, patch)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
+            # OverflowError: a timestamp that has no equivalent in UTC.
             raise InvalidInputError(str(exc)) from exc
         while True:
             with self._begin() as conn:

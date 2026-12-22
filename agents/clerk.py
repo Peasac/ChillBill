@@ -152,6 +152,8 @@ class PlannedWrite:
         if "amount" in effect:
             with suppress(InvalidOperation):
                 effect["amount"] = Decimal(str(effect["amount"]))
+        if "iban" in effect:
+            effect["iban"] = "".join(str(effect["iban"]).split()).upper()
         return effect
 
 
@@ -353,12 +355,13 @@ class Clerk:
     def _deviations(self, plan: Sequence[PlannedWrite]) -> list[str]:
         """Writes that took effect, or may yet, but are not what was planned.
 
-        A refused write is forgiven if the planned one was sent as well.
+        A blocked write is forgiven if the planned one was sent after it. A held one is
+        not, because a human may still approve it.
         """
         planned = {(step.tool, step.invoice.invoice_id): step for step in plan}
         sent = [o for o in self._run.tools.writes if o.status is not GateStatus.FAILED]
         strayed: list[str] = []
-        for outcome in sent:
+        for number, outcome in enumerate(sent, start=1):
             call = outcome.call
             key = (call.tool, str(call.args.get("invoice_id")))
             step = planned.get(key)
@@ -374,9 +377,11 @@ class Clerk:
                 if call.tool != "block_invoice" or not refused_posting:
                     strayed.append(f"{actual} was not planned")
             elif not step.matches(call.args) and (
-                outcome.status is GateStatus.EXECUTED
+                outcome.status is not GateStatus.BLOCKED
                 or not any(
-                    o.call.tool == call.tool and step.matches(o.call.args) for o in sent
+                    (later.call.tool, str(later.call.args.get("invoice_id"))) == key
+                    and step.matches(later.call.args)
+                    for later in sent[number:]
                 )
             ):
                 strayed.append(f"{actual} instead of {step.describe()}")
