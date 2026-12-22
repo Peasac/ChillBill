@@ -15,6 +15,9 @@ the caller, not authentication.
 
 ## Ports and environment
 
+Compose does not publish `erp_mock`; add `-f deploy/compose.erp-port.yml` to reach it on
+`127.0.0.1:8001`.
+
 | Service | Port | MCP endpoint | Env |
 |---|---|---|---|
 | `erp_mock` | 8001 | `/mcp` | `DATABASE_URL` |

@@ -1,7 +1,9 @@
 name: CI
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -12,9 +14,62 @@ jobs:
       matrix:
         target: [lint, typecheck, test]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
       - run: make ${{ matrix.target }}
+
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:unit
+      # Builds the app, then tests the build against a stub gate.
+      - run: npm run test:roundtrip
+
+  postgres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: docker compose up -d --wait postgres
+      # These tests skip themselves without a server, which must not count as a pass.
+      - name: Tests marked docker
+        shell: bash
+        run: |
+          uv run pytest -m docker tests/gate tests/erp_mock | tee result.txt
+          ! grep -q "^SKIPPED" result.txt
+
+  images:
+    runs-on: ubuntu-latest
+    env:
+      GATE_MODE: rules_only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: docker compose -f deploy/compose.prod.yml config --quiet
+      - run: docker compose build
+      - run: docker compose up -d --wait --wait-timeout 180
+      - run: uv sync --locked --no-default-groups
+      - run: uv run --no-sync python deploy/smoke.py
+      - run: docker image ls --filter "reference=chillbill-*"
+      - if: failure()
+        run: docker compose logs --tail 100

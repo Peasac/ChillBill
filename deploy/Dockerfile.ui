@@ -1,0 +1,20 @@
+# ui. Build from the repository root: docker build -f deploy/Dockerfile.ui .
+FROM node:24-alpine AS build
+ENV NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui ./
+# sharp (37 MB) serves next/image only, which the UI does not use.
+RUN npm run build \
+  && rm -rf .next/standalone/node_modules/sharp .next/standalone/node_modules/@img
+
+FROM node:24-alpine
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+WORKDIR /app
+COPY --from=build /app/.next/standalone ./
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --start-interval=1s \
+  CMD wget -q -O /dev/null "http://127.0.0.1:$PORT/health"
+CMD ["node", "server.js"]

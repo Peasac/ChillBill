@@ -1,0 +1,16 @@
+# Allowlist: only what the images in deploy/ copy.
+*
+!pyproject.toml
+!uv.lock
+!shared
+!erp_mock
+!gate
+!ui
+**/__pycache__
+**/*.md
+**/.env*
+ui/node_modules
+ui/.next
+ui/tests
+ui/*.tsbuildinfo
+ui/next-env.d.ts

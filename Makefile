@@ -19,7 +19,7 @@ eval-small:
 	uv run python -m evals.run
 
 up:
-	docker compose up --build -d
+	docker compose up --build -d --wait
 
 down:
 	docker compose down

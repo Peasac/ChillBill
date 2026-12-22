@@ -1,0 +1,47 @@
+# Local check of the production setup, not a hosting recipe:
+#   docker compose -f deploy/compose.prod.yml up --build
+# Uses the same ports as the development stack, so stop that one first.
+# PROD_DATABASE_URL points it at Neon instead of the local Postgres.
+name: chillbill-prod
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  postgres:
+    extends: { file: ../docker-compose.yml, service: postgres }
+    ports: !reset []
+
+  erp_mock:
+    extends: { file: ../docker-compose.yml, service: erp_mock }
+    <<: *hardened
+    mem_limit: 512m
+    environment:
+      DATABASE_URL: ${PROD_DATABASE_URL:-postgresql://chillbill:chillbill@postgres:5432/chillbill}
+
+  gate:
+    extends: { file: ../docker-compose.yml, service: gate }
+    <<: *hardened
+    mem_limit: 512m
+    environment:
+      DATABASE_URL: ${PROD_DATABASE_URL:-postgresql://chillbill:chillbill@postgres:5432/chillbill}
+      ALLOW_MODE_OVERRIDE: "0"
+      # Without GEMINI_API_KEY the verifier fails and the gate escalates.
+      LLM_PROVIDER: gemini
+      VERIFIER_MODEL: ${PROD_LLM_MODEL:-gemini-model-not-set}
+      JUDGE_MODEL: ${PROD_LLM_MODEL:-gemini-model-not-set}
+
+  ui:
+    extends: { file: ../docker-compose.yml, service: ui }
+    <<: *hardened
+    mem_limit: 512m
+
+volumes:
+  pgdata:

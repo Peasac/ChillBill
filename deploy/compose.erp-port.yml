@@ -1,0 +1,6 @@
+# Publishes the ERP on this machine only, for the evals or a direct look:
+#   docker compose -f docker-compose.yml -f deploy/compose.erp-port.yml up -d
+services:
+  erp_mock:
+    ports:
+      - "127.0.0.1:8001:8001"

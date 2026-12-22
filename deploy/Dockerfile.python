@@ -1,0 +1,35 @@
+# erp_mock and gate. Build from the repository root:
+#   docker build -f deploy/Dockerfile.python --target gate .
+# Both targets share every layer and differ only in the start command.
+FROM python:3.12-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /bin/uv
+ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-default-groups --no-cache
+
+FROM python:3.12-slim AS runtime
+RUN useradd --system --uid 10001 --no-create-home app
+WORKDIR /app
+COPY --from=build /app/.venv .venv
+COPY shared shared
+COPY erp_mock erp_mock
+COPY gate gate
+# Compiled here because the app user cannot write the cache itself.
+RUN python -m compileall -q shared erp_mock gate
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER app
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --start-interval=1s \
+  CMD ["python", "-c", "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=4)"]
+
+FROM runtime AS erp_mock
+ENV PORT=8001
+EXPOSE 8001
+CMD ["python", "-m", "erp_mock"]
+
+# Last, so a platform that cannot choose a target builds this one. Railway does, and
+# overrides the start command for erp_mock.
+FROM runtime AS gate
+ENV PORT=8000
+EXPOSE 8000
+CMD ["python", "-m", "gate"]

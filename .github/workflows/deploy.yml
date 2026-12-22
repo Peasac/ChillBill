@@ -1,0 +1,46 @@
+# Deploys to Railway on a version tag. Without the RAILWAY_TOKEN secret it runs the
+# tests and stops. See deploy/README.md before adding the secret.
+name: Deploy
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  railway:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - name: Look for the token
+        id: token
+        run: |
+          if [ -n "$RAILWAY_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::RAILWAY_TOKEN is not set, so nothing was deployed."
+          fi
+      - if: steps.token.outputs.present
+        uses: actions/checkout@v7
+      - if: steps.token.outputs.present
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: steps.token.outputs.present
+        run: npm install --global @railway/cli@5.91.2
+      # In order of dependency. Each command waits for its deployment and fails with it;
+      # Railway then keeps the previous version running.
+      - if: steps.token.outputs.present
+        run: railway up --service erp-mock
+      - if: steps.token.outputs.present
+        run: railway up --service gate
+      - if: steps.token.outputs.present
+        run: railway up --service ui

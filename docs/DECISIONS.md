@@ -21,3 +21,5 @@
 | 17 | 2026-12-23 | `llm_judge_truncated` gets the same policy text as the full verifier and is told that evidence was cut | The condition should measure truncation and the missing rule engine, not a missing policy. |
 | 18 | 2026-12-23 | Recent bank changes and splits ESCALATE, although the gold outcome is BLOCKED | The signals are circumstantial, so a human decides. Nothing commits; the clerk is expected to block the invoice. |
 | 19 | 2026-12-23 | Eval timeouts count as failed runs, leaks count even if the run later errors, and conditions are compared on task repetitions usable in all of them | Dropping slow or errored runs could hide leaks and flatter the gate. |
+| 20 | 2026-12-23 | `deploy/railway/railway.ts` instead of a `railway.toml` per service | According to Railway's docs, new services can't use `railway.toml` and existing files stop working on 2027-01-01. |
+| 21 | 2026-12-23 | The JSON Schema is added to the prompt for Ollama structured output | `format` only constrains decoding, so the model never saw the field names. The multi-agent clerk failed 23 of 23 tasks at its first step. Prompts are tuned on task seed 1; the eval uses seed 0. |

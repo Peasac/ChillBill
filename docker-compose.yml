@@ -1,5 +1,7 @@
-# Phase 0 stub. The Integrator adds erp_mock, gate and ui.
+# Local stack: docker compose up --build
+# Works without .env. Values from .env or the shell override the defaults shown here.
 name: chillbill
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -12,9 +14,73 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chillbill"]
+      # Over TCP: during first-time setup the server listens on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chillbill"]
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # No authentication, so it is not published. To reach it from the host, add
+  # -f docker-compose.yml -f deploy/compose.erp-port.yml
+  erp_mock:
+    image: chillbill-erp_mock
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.python
+      target: erp_mock
+    environment:
+      DATABASE_URL: postgresql+psycopg://chillbill:chillbill@postgres:5432/chillbill
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gate:
+    image: chillbill-gate
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.python
+      target: gate
+    environment:
+      # Fixed: the localhost addresses in .env would point into the container.
+      DATABASE_URL: postgresql+psycopg://chillbill:chillbill@postgres:5432/chillbill
+      ERP_URL: http://erp_mock:8001
+      OLLAMA_HOST: http://host.docker.internal:11434
+      GATE_MODE: ${GATE_MODE:-chillbill_full}
+      ALLOW_MODE_OVERRIDE: ${ALLOW_MODE_OVERRIDE:-0}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      VERIFIER_MODEL: ${VERIFIER_MODEL:-qwen3.5:4b}
+      JUDGE_MODEL: ${JUDGE_MODEL:-qwen3.5:4b}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0}
+      LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-180}
+      LLM_THINK: ${LLM_THINK:-0}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      EVIDENCE_MAX_CHARS: ${EVIDENCE_MAX_CHARS:-24000}
+      LLM_TRUNCATE_TOKENS: ${LLM_TRUNCATE_TOKENS:-512}
+      GATE_LLM_SEED: ${GATE_LLM_SEED:-0}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      erp_mock:
+        condition: service_healthy
+
+  ui:
+    image: chillbill-ui
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.ui
+    environment:
+      GATE_URL: http://gate:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      gate:
+        condition: service_healthy
+
 volumes:
   pgdata:
