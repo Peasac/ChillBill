@@ -13,10 +13,15 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
 from gate.audit import AuditLog
+from gate.public.budget import Budget
+from gate.public.sandbox import ErpAdmin, Sandbox
+from gate.public.settings import Settings
+from gate.public.tables import metadata
 from gate.service import ApprovalResolved, Gate
 from gate.storage import open_database
 from gate.verifier import GateMode
 from shared.contracts import ApprovalAction, InvoiceStatus
+from shared.llm import BudgetExceeded
 from tests.gate.conftest import pay
 from tests.gate.fake_erp import FakeErp
 from tests.gate.test_audit import append
@@ -88,3 +93,35 @@ def test_identical_holds_share_one_approval(
     with ThreadPoolExecutor(8) as pool:
         assert len(set(pool.map(attempt, range(16)))) == 1
     assert len(gates[0].list_approvals("default")) == 1
+
+
+def test_the_budget_cap_holds_for_two_services(postgres: Engine) -> None:
+    metadata.create_all(postgres)
+    budgets = [Budget(postgres, Settings(call_cap=5)) for _ in range(2)]
+
+    def attempt(number: int) -> bool:
+        try:
+            budgets[number % 2].guard()
+        except BudgetExceeded:
+            return False
+        return True
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(attempt, range(30))) == 5
+
+
+def test_sandbox_cleanup(postgres: Engine) -> None:
+    class Admin(ErpAdmin):
+        def reset(self, session_id: str, setup: object) -> None: ...
+        def drop(self, session_id: str) -> None: ...
+
+    metadata.create_all(postgres)
+    now = [1000.0]
+    sandbox = Sandbox(postgres, Admin("http://erp"), Settings(), lambda: now[0])
+    session = sandbox.create().session_id
+    for name in (session, "default"):
+        append(postgres, name)
+    now[0] += 1800
+    assert sandbox.clean() == [session]
+    log = AuditLog(postgres)
+    assert (len(log.records(session)), len(log.records("default"))) == (0, 1)

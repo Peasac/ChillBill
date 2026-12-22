@@ -1,47 +1,20 @@
 /** Drives the built app over HTTP against the stub gate. `npm run test:roundtrip` builds first. */
-import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { startApp, type App } from "./app";
 import { startStubGate, type StubGate } from "./stub-gate";
 
 let gate: StubGate;
-let app: ChildProcess;
+let app: App;
 let base: string;
-let output = "";
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => {
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => {
-    probe.close(resolve);
-  });
-  return port;
-}
 
 beforeAll(async () => {
   gate = await startStubGate(0, 117);
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  app = spawn(process.execPath, [join(import.meta.dirname, "..", ".next", "standalone", "server.js")], {
-    env: { ...process.env, NODE_ENV: "production", PORT: String(port), HOSTNAME: "127.0.0.1", GATE_URL: gate.url },
-  });
-  app.stdout?.on("data", (chunk) => (output += chunk));
-  app.stderr?.on("data", (chunk) => (output += chunk));
-  await vi.waitFor(
-    async () => {
-      const response = await fetch(`${base}/health`).catch(() => null);
-      if (!response?.ok) throw new Error(`The app is not up. Its output: ${output}`);
-    },
-    { timeout: 60_000, interval: 200 },
-  );
+  app = await startApp({ GATE_URL: gate.url });
+  base = app.base;
 }, 70_000);
 
 afterAll(async () => {
-  app?.kill();
+  app?.stop();
   await gate?.close();
 });
 

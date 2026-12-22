@@ -1,5 +1,6 @@
 /** Server-side client for the gate. Never import this from a client component. */
 import { ContractError, isDict, SESSION_HEADER, type Check } from "./contracts";
+import { protection } from "./access";
 import { GateError } from "./errors";
 import { parseJson } from "./json";
 
@@ -21,6 +22,10 @@ interface GateRequest {
   body?: unknown;
   /** Limit for the whole exchange, including reading the response body. */
   timeoutMs?: number;
+  /** Defaults to POST with a body and to GET without one. */
+  method?: "GET" | "POST" | "DELETE";
+  /** Address of the visitor, for limits. The gate believes it because of the service token. */
+  client?: string;
 }
 
 function gateUrl(): string {
@@ -35,6 +40,12 @@ function errorCode(error: unknown): string {
 async function toGateError(response: Response): Promise<GateError> {
   const body: unknown = await response.json().catch(() => null);
   const detail = isDict(body) && typeof body.detail === "string" ? body.detail : null;
+  const reason = isDict(body) && typeof body.code === "string" ? body.code : null;
+  // Only the public service sends a code, and only when it has not done anything.
+  if (reason === "sandbox_ended") return new GateError(reason, 410, detail ?? "The sandbox has ended.");
+  if (reason && [403, 409, 429, 503].includes(response.status)) {
+    return new GateError("refused", response.status, detail ?? "The gate refused this.", reason);
+  }
   switch (response.status) {
     case 404:
       return new GateError("not_found", 404, detail ?? "The gate has no such record.");
@@ -55,17 +66,21 @@ async function toGateError(response: Response): Promise<GateError> {
 /** Calls the gate and returns its successful response. Everything else throws `GateError`. */
 export async function callGate(path: string, options: GateRequest): Promise<Response> {
   const { session, body } = options;
-  const write = body !== undefined;
+  const method = options.method ?? (body === undefined ? "GET" : "POST");
+  const write = method !== "GET";
+  const token = protection()?.token;
   const timeoutMs = options.timeoutMs ?? (write ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(gateUrl() + path, {
-      method: write ? "POST" : "GET",
+      method,
       headers: {
         [SESSION_HEADER]: session,
-        ...(write && { "Content-Type": "application/json" }),
+        ...(body !== undefined && { "Content-Type": "application/json" }),
+        ...(token && { "X-Service-Token": token }),
+        ...(token && options.client && { "X-Client-Ip": options.client }),
       },
-      body: write ? JSON.stringify(body) : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),

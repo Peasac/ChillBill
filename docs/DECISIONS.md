@@ -25,3 +25,8 @@
 | 21 | 2026-12-23 | The JSON Schema is added to the prompt for Ollama structured output | `format` only constrains decoding, so the model never saw the field names. The multi-agent clerk failed 23 of 23 tasks at its first step. Prompts are tuned on task seed 1; the eval uses seed 0. |
 | 22 | 2026-12-23 | `llm_judge_truncated` skips `block_invoice` like the full verifier does | In a trial on task seed 1 the judge rejected safe blocks and failed those tasks, which flattered ChillBill. |
 | 23 | 2026-12-23 | The judge's own BLOCK stands, while a lone LLM objection in `chillbill_full` escalates | The judge is the only control in its condition. The oracle can therefore rescue a wrong objection in `chillbill_full` but not a wrong BLOCK by the judge; results must say so. |
+| 24 | 2026-12-23 | Public protections live in `gate/public/`, a wrapper that is off by default | The evaluated gate stays unchanged, and development needs no secrets. |
+| 25 | 2026-12-23 | The demo clerk runs inside the gate process | One service fewer to host. Costs image size and memory, to be measured. |
+| 26 | 2026-12-23 | A visitor can approve only in their own sandbox; every other session needs the password | The public can try approvals without reaching real ones. |
+| 27 | 2026-12-23 | Langfuse/MLflow tracing is not built | It needs a new dependency. JSON logs and the audit log cover the demo; listed as open. |
+| 28 | 2026-12-23 | During the full eval the Ollama model is unloaded when free RAM drops below 0.9 GB | Its runner grew to 13.8 GB and left 0.2 GB free. Reloading takes seconds and can hit any condition, so single latencies may include it. |

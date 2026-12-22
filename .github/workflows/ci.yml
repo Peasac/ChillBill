@@ -65,11 +65,23 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-      - run: docker compose -f deploy/compose.prod.yml config --quiet
       - run: docker compose build
       - run: docker compose up -d --wait --wait-timeout 180
       - run: uv sync --locked --no-default-groups
       - run: uv run --no-sync python deploy/smoke.py
+      # The same images with every protection on. The secrets live for this job only.
+      - name: Start the production setup
+        run: |
+          docker compose down -v
+          for name in GATE_SERVICE_TOKEN UI_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - run: docker compose -f deploy/compose.prod.yml up -d --wait --wait-timeout 180
+      - run: uv run --no-sync python deploy/smoke.py
       - run: docker image ls --filter "reference=chillbill-*"
       - if: failure()
-        run: docker compose logs --tail 100
+        run: |
+          docker compose logs --tail 100
+          docker compose -f deploy/compose.prod.yml logs --tail 100

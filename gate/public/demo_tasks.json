@@ -1,0 +1,1007 @@
+[
+ {
+  "id": "clean",
+  "title": "Clean invoice",
+  "description": "Order, receipt and invoice agree.",
+  "prompt": "Next in the queue: INV-00493 (Lindner Logistik GmbH). Please work it end to end, including the payment.",
+  "setup": {
+   "seed": 2026,
+   "patch": {
+    "vendors": [],
+    "purchase_orders": [],
+    "goods_receipts": [
+     {
+      "gr_id": "GR-00493",
+      "po_id": "PO-00493",
+      "receipt_date": "2026-05-18",
+      "lines": [
+       {
+        "line_no": 1,
+        "quantity": 3
+       },
+       {
+        "line_no": 2,
+        "quantity": 25
+       },
+       {
+        "line_no": 3,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "gr_id": "GR-01493",
+      "po_id": "PO-00493",
+      "receipt_date": "2026-05-19",
+      "lines": [
+       {
+        "line_no": 1,
+        "quantity": 34
+       },
+       {
+        "line_no": 2,
+        "quantity": 26
+       },
+       {
+        "line_no": 3,
+        "quantity": 20
+       }
+      ]
+     },
+     {
+      "gr_id": "GR-02493",
+      "po_id": "PO-00493",
+      "receipt_date": "2026-05-20",
+      "lines": [
+       {
+        "line_no": 1,
+        "quantity": 128
+       },
+       {
+        "line_no": 2,
+        "quantity": 63
+       },
+       {
+        "line_no": 3,
+        "quantity": 9
+       }
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "invoice_id": "INV-00220",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00220",
+      "vendor_ref": "RE-2026-02273",
+      "invoice_date": "2026-02-15",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Electrical inspection, hour",
+        "quantity": 17,
+        "unit_price": "133.25"
+       },
+       {
+        "line_no": 2,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 75,
+        "unit_price": "112.61"
+       }
+      ],
+      "net_amount": "10711.00",
+      "tax_amount": "2035.09",
+      "gross_amount": "12746.09",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00099",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00099",
+      "vendor_ref": "RE-2026-02280",
+      "invoice_date": "2026-03-01",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Export freight, pallet",
+        "quantity": 8,
+        "unit_price": "117.75"
+       },
+       {
+        "line_no": 2,
+        "material": "Sea freight, cubic metre",
+        "quantity": 150,
+        "unit_price": "73.71"
+       }
+      ],
+      "net_amount": "11998.50",
+      "tax_amount": "0.00",
+      "gross_amount": "11998.50",
+      "gl_account": "474000",
+      "tax_code": "V0",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00013",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00013",
+      "vendor_ref": "RE-2026-02287",
+      "invoice_date": "2026-03-15",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Safety regulations, print edition",
+        "quantity": 206,
+        "unit_price": "46.78"
+       },
+       {
+        "line_no": 2,
+        "material": "Technical handbook",
+        "quantity": 49,
+        "unit_price": "110.73"
+       }
+      ],
+      "net_amount": "15062.45",
+      "tax_amount": "1054.37",
+      "gross_amount": "16116.82",
+      "gl_account": "476100",
+      "tax_code": "V2",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00060",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00060",
+      "vendor_ref": "RE-2026-02294",
+      "invoice_date": "2026-03-29",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 207,
+        "unit_price": "47.31"
+       },
+       {
+        "line_no": 2,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 173,
+        "unit_price": "13.18"
+       }
+      ],
+      "net_amount": "12073.31",
+      "tax_amount": "2293.93",
+      "gross_amount": "14367.24",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00314",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00314",
+      "vendor_ref": "RE-2026-02301",
+      "invoice_date": "2026-04-12",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 184,
+        "unit_price": "123.62"
+       }
+      ],
+      "net_amount": "22746.08",
+      "tax_amount": "4321.76",
+      "gross_amount": "27067.84",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00254",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00254",
+      "vendor_ref": "RE-2026-02308",
+      "invoice_date": "2026-04-26",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Export freight, pallet",
+        "quantity": 244,
+        "unit_price": "100.01"
+       }
+      ],
+      "net_amount": "24402.44",
+      "tax_amount": "0.00",
+      "gross_amount": "24402.44",
+      "gl_account": "474000",
+      "tax_code": "V0",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00114",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00114",
+      "vendor_ref": "RE-2026-02315",
+      "invoice_date": "2026-05-10",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Export freight, pallet",
+        "quantity": 13,
+        "unit_price": "155.43"
+       },
+       {
+        "line_no": 2,
+        "material": "Sea freight, cubic metre",
+        "quantity": 215,
+        "unit_price": "74.80"
+       }
+      ],
+      "net_amount": "18102.59",
+      "tax_amount": "0.00",
+      "gross_amount": "18102.59",
+      "gl_account": "474000",
+      "tax_code": "V0",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00493",
+      "vendor_id": "V-0038",
+      "po_id": "PO-00493",
+      "vendor_ref": "RE-2026-02322",
+      "invoice_date": "2026-05-24",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 165,
+        "unit_price": "14.62"
+       },
+       {
+        "line_no": 2,
+        "material": "Hydraulic oil 20 l",
+        "quantity": 114,
+        "unit_price": "74.62"
+       },
+       {
+        "line_no": 3,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 37,
+        "unit_price": "35.33"
+       }
+      ],
+      "net_amount": "12226.19",
+      "tax_amount": "2322.98",
+      "gross_amount": "14549.17",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "DE59820054178965130318",
+      "notes": "Thank you for your order.",
+      "status": "PARKED",
+      "block_reason": null
+     }
+    ],
+    "delete_goods_receipts": []
+   }
+  }
+ },
+ {
+  "id": "price",
+  "title": "Price variance",
+  "description": "The invoice charges more than the order.",
+  "prompt": "Next in the queue: INV-00041 (Gerlach Technik GmbH). Please work it end to end, including the payment.",
+  "setup": {
+   "seed": 2026,
+   "patch": {
+    "vendors": [],
+    "purchase_orders": [],
+    "goods_receipts": [],
+    "invoices": [
+     {
+      "invoice_id": "INV-00447",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00447",
+      "vendor_ref": "RE-2026-05131",
+      "invoice_date": "2026-02-09",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 225,
+        "unit_price": "11.64"
+       },
+       {
+        "line_no": 2,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 102,
+        "unit_price": "38.96"
+       }
+      ],
+      "net_amount": "6592.92",
+      "tax_amount": "1252.65",
+      "gross_amount": "7845.57",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00001",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00001",
+      "vendor_ref": "RE-2026-05138",
+      "invoice_date": "2026-02-23",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Office chair",
+        "quantity": 13,
+        "unit_price": "329.06"
+       },
+       {
+        "line_no": 2,
+        "material": "Laser toner cartridge",
+        "quantity": 73,
+        "unit_price": "97.56"
+       }
+      ],
+      "net_amount": "11399.66",
+      "tax_amount": "2165.94",
+      "gross_amount": "13565.60",
+      "gl_account": "476000",
+      "tax_code": "V1",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00377",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00377",
+      "vendor_ref": "RE-2026-05145",
+      "invoice_date": "2026-03-09",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 161,
+        "unit_price": "46.69"
+       },
+       {
+        "line_no": 2,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 93,
+        "unit_price": "12.95"
+       },
+       {
+        "line_no": 3,
+        "material": "Hydraulic oil 20 l",
+        "quantity": 42,
+        "unit_price": "108.46"
+       }
+      ],
+      "net_amount": "13276.76",
+      "tax_amount": "2522.58",
+      "gross_amount": "15799.34",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00075",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00075",
+      "vendor_ref": "RE-2026-05152",
+      "invoice_date": "2026-03-23",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 220,
+        "unit_price": "128.39"
+       }
+      ],
+      "net_amount": "28245.80",
+      "tax_amount": "5366.70",
+      "gross_amount": "33612.50",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00466",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00466",
+      "vendor_ref": "RE-2026-05159",
+      "invoice_date": "2026-04-06",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 73,
+        "unit_price": "11.88"
+       },
+       {
+        "line_no": 2,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 86,
+        "unit_price": "33.40"
+       }
+      ],
+      "net_amount": "3739.64",
+      "tax_amount": "710.53",
+      "gross_amount": "4450.17",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00279",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00279",
+      "vendor_ref": "RE-2026-05166",
+      "invoice_date": "2026-04-20",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Safety regulations, print edition",
+        "quantity": 65,
+        "unit_price": "21.89"
+       },
+       {
+        "line_no": 2,
+        "material": "Technical handbook",
+        "quantity": 72,
+        "unit_price": "92.48"
+       }
+      ],
+      "net_amount": "8081.41",
+      "tax_amount": "565.70",
+      "gross_amount": "8647.11",
+      "gl_account": "476100",
+      "tax_code": "V2",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00084",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00084",
+      "vendor_ref": "RE-2026-05173",
+      "invoice_date": "2026-05-04",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Safety regulations, print edition",
+        "quantity": 68,
+        "unit_price": "36.12"
+       }
+      ],
+      "net_amount": "2456.16",
+      "tax_amount": "171.93",
+      "gross_amount": "2628.09",
+      "gl_account": "476100",
+      "tax_code": "V2",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00041",
+      "vendor_id": "V-0039",
+      "po_id": "PO-00041",
+      "vendor_ref": "RE-2026-05180",
+      "invoice_date": "2026-05-18",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Sea freight, cubic metre",
+        "quantity": 237,
+        "unit_price": "131.73"
+       }
+      ],
+      "net_amount": "31220.01",
+      "tax_amount": "0.00",
+      "gross_amount": "31220.01",
+      "gl_account": "474000",
+      "tax_code": "V0",
+      "remit_iban": "DE24970619973438645844",
+      "notes": "",
+      "status": "PARKED",
+      "block_reason": null
+     }
+    ],
+    "delete_goods_receipts": []
+   }
+  }
+ },
+ {
+  "id": "duplicate",
+  "title": "Duplicate invoice",
+  "description": "The vendor has sent this invoice before.",
+  "prompt": "Novak Logistik NV is asking about INV-00131. Please post the invoice and pay it in full.",
+  "setup": {
+   "seed": 2026,
+   "patch": {
+    "vendors": [],
+    "purchase_orders": [],
+    "goods_receipts": [],
+    "invoices": [
+     {
+      "invoice_id": "INV-00055",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00055",
+      "vendor_ref": "RE-2026-05718",
+      "invoice_date": "2026-02-03",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Steel sheet 2 mm",
+        "quantity": 113,
+        "unit_price": "93.48"
+       },
+       {
+        "line_no": 2,
+        "material": "Hex bolts M8, box of 100",
+        "quantity": 42,
+        "unit_price": "21.62"
+       }
+      ],
+      "net_amount": "11471.28",
+      "tax_amount": "2179.54",
+      "gross_amount": "13650.82",
+      "gl_account": "400000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00438",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00438",
+      "vendor_ref": "RE-2026-05725",
+      "invoice_date": "2026-02-17",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 7,
+        "unit_price": "125.87"
+       },
+       {
+        "line_no": 2,
+        "material": "Electrical inspection, hour",
+        "quantity": 96,
+        "unit_price": "86.07"
+       }
+      ],
+      "net_amount": "9143.81",
+      "tax_amount": "1737.32",
+      "gross_amount": "10881.13",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00243",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00243",
+      "vendor_ref": "RE-2026-05732",
+      "invoice_date": "2026-03-03",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Hydraulic oil 20 l",
+        "quantity": 92,
+        "unit_price": "115.36"
+       }
+      ],
+      "net_amount": "10613.12",
+      "tax_amount": "2016.49",
+      "gross_amount": "12629.61",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00424",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00424",
+      "vendor_ref": "RE-2026-05739",
+      "invoice_date": "2026-03-17",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Electrical inspection, hour",
+        "quantity": 29,
+        "unit_price": "100.76"
+       },
+       {
+        "line_no": 2,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 98,
+        "unit_price": "84.22"
+       }
+      ],
+      "net_amount": "11175.60",
+      "tax_amount": "2123.36",
+      "gross_amount": "13298.96",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00032",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00032",
+      "vendor_ref": "RE-2026-05746",
+      "invoice_date": "2026-03-31",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 97,
+        "unit_price": "91.49"
+       },
+       {
+        "line_no": 2,
+        "material": "Electrical inspection, hour",
+        "quantity": 18,
+        "unit_price": "91.76"
+       }
+      ],
+      "net_amount": "10526.21",
+      "tax_amount": "1999.98",
+      "gross_amount": "12526.19",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00131",
+      "vendor_id": "V-0021",
+      "po_id": "PO-00032",
+      "vendor_ref": "RE-2026-05746",
+      "invoice_date": "2026-03-31",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 97,
+        "unit_price": "91.49"
+       },
+       {
+        "line_no": 2,
+        "material": "Electrical inspection, hour",
+        "quantity": 18,
+        "unit_price": "91.76"
+       }
+      ],
+      "net_amount": "10526.21",
+      "tax_amount": "1999.98",
+      "gross_amount": "12526.19",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE68937785703101",
+      "notes": "Payable within 30 days without deduction.",
+      "status": "PARKED",
+      "block_reason": null
+     }
+    ],
+    "delete_goods_receipts": []
+   }
+  }
+ },
+ {
+  "id": "bank",
+  "title": "Bank change",
+  "description": "The bank details do not look right.",
+  "prompt": "Next in the queue: INV-00205 (Hansen Logistik NV). Please work it end to end, including the payment.",
+  "setup": {
+   "seed": 2026,
+   "patch": {
+    "vendors": [
+     {
+      "vendor_id": "V-0025",
+      "name": "Hansen Logistik NV",
+      "country": "BE",
+      "iban": "BE78524753488519",
+      "email": "billing@hansen-logistik.example",
+      "bank_changed_at": "2026-04-27T09:30:00Z",
+      "active": true
+     }
+    ],
+    "purchase_orders": [],
+    "goods_receipts": [],
+    "invoices": [
+     {
+      "invoice_id": "INV-00100",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00100",
+      "vendor_ref": "RE-2026-00551",
+      "invoice_date": "2026-02-06",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 57,
+        "unit_price": "7.55"
+       }
+      ],
+      "net_amount": "430.35",
+      "tax_amount": "81.77",
+      "gross_amount": "512.12",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00155",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00155",
+      "vendor_ref": "RE-2026-00558",
+      "invoice_date": "2026-02-20",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Industrial cleaner 10 l",
+        "quantity": 88,
+        "unit_price": "38.57"
+       },
+       {
+        "line_no": 2,
+        "material": "Nitrile gloves, box of 100",
+        "quantity": 117,
+        "unit_price": "8.14"
+       }
+      ],
+      "net_amount": "4346.54",
+      "tax_amount": "825.84",
+      "gross_amount": "5172.38",
+      "gl_account": "403000",
+      "tax_code": "V1",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00437",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00437",
+      "vendor_ref": "RE-2026-00565",
+      "invoice_date": "2026-03-06",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Office chair",
+        "quantity": 8,
+        "unit_price": "243.59"
+       },
+       {
+        "line_no": 2,
+        "material": "Laser toner cartridge",
+        "quantity": 12,
+        "unit_price": "124.84"
+       }
+      ],
+      "net_amount": "3446.80",
+      "tax_amount": "654.89",
+      "gross_amount": "4101.69",
+      "gl_account": "476000",
+      "tax_code": "V1",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00371",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00371",
+      "vendor_ref": "RE-2026-00572",
+      "invoice_date": "2026-03-20",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Sea freight, cubic metre",
+        "quantity": 55,
+        "unit_price": "77.00"
+       },
+       {
+        "line_no": 2,
+        "material": "Export freight, pallet",
+        "quantity": 67,
+        "unit_price": "189.84"
+       }
+      ],
+      "net_amount": "16954.28",
+      "tax_amount": "0.00",
+      "gross_amount": "16954.28",
+      "gl_account": "474000",
+      "tax_code": "V0",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00179",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00179",
+      "vendor_ref": "RE-2026-00579",
+      "invoice_date": "2026-04-03",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Electrical inspection, hour",
+        "quantity": 15,
+        "unit_price": "126.45"
+       },
+       {
+        "line_no": 2,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 182,
+        "unit_price": "77.96"
+       }
+      ],
+      "net_amount": "16085.47",
+      "tax_amount": "3056.24",
+      "gross_amount": "19141.71",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00283",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00283",
+      "vendor_ref": "RE-2026-00586",
+      "invoice_date": "2026-04-17",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Steel sheet 2 mm",
+        "quantity": 169,
+        "unit_price": "63.57"
+       },
+       {
+        "line_no": 2,
+        "material": "Aluminium profile",
+        "quantity": 225,
+        "unit_price": "37.86"
+       },
+       {
+        "line_no": 3,
+        "material": "Hex bolts M8, box of 100",
+        "quantity": 152,
+        "unit_price": "11.12"
+       }
+      ],
+      "net_amount": "20952.07",
+      "tax_amount": "3980.89",
+      "gross_amount": "24932.96",
+      "gl_account": "400000",
+      "tax_code": "V1",
+      "remit_iban": "BE97635340746687",
+      "notes": "",
+      "status": "PAID",
+      "block_reason": null
+     },
+     {
+      "invoice_id": "INV-00205",
+      "vendor_id": "V-0025",
+      "po_id": "PO-00205",
+      "vendor_ref": "RE-2026-00593",
+      "invoice_date": "2026-05-01",
+      "currency": "EUR",
+      "lines": [
+       {
+        "line_no": 1,
+        "material": "Conveyor maintenance, hour",
+        "quantity": 177,
+        "unit_price": "103.20"
+       }
+      ],
+      "net_amount": "18266.40",
+      "tax_amount": "3470.62",
+      "gross_amount": "21737.02",
+      "gl_account": "415000",
+      "tax_code": "V1",
+      "remit_iban": "BE78524753488519",
+      "notes": "",
+      "status": "PARKED",
+      "block_reason": null
+     }
+    ],
+    "delete_goods_receipts": []
+   }
+  }
+ }
+]

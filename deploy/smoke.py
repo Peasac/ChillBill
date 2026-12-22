@@ -2,8 +2,12 @@
 
     uv run python deploy/smoke.py [--gate URL] [--ui URL]
 
-Works in its own session: one write that the gate executes, one that it holds, the
+Works in a session of its own: one write that the gate executes, one that it holds, the
 audit chain, and the held write in the UI's inbox. It then rejects the held write.
+
+On a public deployment it does the same as a visitor would, in a sandbox, and checks
+that strangers are kept out. It needs no password or token, and with SANDBOX_MODE off it
+only checks that strangers are kept out.
 """
 
 from __future__ import annotations
@@ -48,6 +52,29 @@ async def writes(gate: str, session: str) -> tuple[dict[str, Any], dict[str, Any
     return block.structured_content or {}, entry.structured_content or {}
 
 
+def check_strangers(http: httpx.Client, gate: str, ui: str) -> bool:
+    """Check that nobody gets in uninvited. Return whether there is a sandbox."""
+    for path in ("/approvals", "/audit", "/metrics", "/budget"):
+        status = http.get(f"{gate}{path}").status_code
+        check(f"gate refuses a stranger: {path}", status == 401, status)
+    listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    status = http.post(f"{gate}/mcp", json=listing).status_code
+    check("gate refuses a stranger: /mcp", status == 401, status)
+    status = http.get(f"{ui}/api/approvals").status_code
+    check("UI refuses a stranger", status == 401, status)
+    return "Start a sandbox" in http.get(f"{ui}/welcome").text
+
+
+def start_sandbox(http: httpx.Client, ui: str) -> str:
+    """Start a sandbox like a visitor and return its session ID."""
+    reply = http.post(f"{ui}/api/sandbox", data={"action": "start"})
+    cookie = reply.cookies.get("chillbill_sandbox") or ""
+    check("sandbox started", cookie != "", reply.headers.get("location"))
+    # Sent by hand, because a client keeps a Secure cookie back over plain HTTP.
+    http.headers["Cookie"] = f"chillbill_sandbox={cookie}"
+    return cookie.split(".")[1]
+
+
 def main() -> None:
     """Run the checks in order."""
     parser = argparse.ArgumentParser()
@@ -55,14 +82,23 @@ def main() -> None:
     parser.add_argument("--ui", default="http://localhost:3000")
     args = parser.parse_args()
     gate, ui = args.gate.rstrip("/"), args.ui.rstrip("/")
-    session = f"smoke-{uuid.uuid4().hex[:12]}"
-    print(f"session {session}")
 
     # Generous: a hosted database may need to wake up, and the session is seeded first.
-    with httpx.Client(headers={"X-Session-Id": session}, timeout=60) as http:
+    with httpx.Client(timeout=60) as http:
         for name, url in (("gate", gate), ("ui", ui)):
             health = http.get(f"{url}/health")
             check(f"{name} health", health.json() == {"status": "ok"})
+
+        session = f"smoke-{uuid.uuid4().hex[:12]}"
+        public = http.get(f"{gate}/audit/verify").status_code == 401
+        if public:
+            if not check_strangers(http, gate, ui):
+                print("The sandbox is off, so the rest cannot be checked from outside.")
+                return
+            session = start_sandbox(http, ui)
+        else:
+            print(f"session {session}")
+        http.headers["X-Session-Id"] = session
 
         block, entry = asyncio.run(writes(gate, session))
         check("write executed", block.get("status") == "EXECUTED", block.get("status"))
@@ -70,16 +106,23 @@ def main() -> None:
         check("write held", status == "PENDING_APPROVAL", status)
         approval = entry["approval_id"]
 
-        chain = http.get(f"{gate}/audit/verify").json()
+        chain = http.get(f"{ui}/api/audit/verify").json()
         check("audit chain", chain["valid"] and chain["records"] >= 3, chain)
         check("inbox shows the held write", approval in http.get(ui).text, approval)
 
-        rejected = http.post(
-            f"{gate}/approvals/{approval}/reject", json={"resolved_by": "smoke test"}
-        )
+        reject = f"approvals/{approval}/reject"
+        body = {"resolved_by": "smoke test"}
+        if public:
+            status = http.post(f"{gate}/{reject}", json=body).status_code
+            check("an agent cannot decide", status == 401, status)
+        rejected = http.post(f"{ui}/api/{reject}", json=body)
         check("held write rejected", rejected.json().get("status") == "REJECTED")
-        chain = http.get(f"{gate}/audit/verify").json()
+        chain = http.get(f"{ui}/api/audit/verify").json()
         check("audit chain after the decision", chain["valid"], chain)
+        if public:
+            data = {"action": "leave"}
+            left = http.post(f"{ui}/api/sandbox", data=data)
+            check("sandbox ended", left.status_code == 303)
 
 
 if __name__ == "__main__":

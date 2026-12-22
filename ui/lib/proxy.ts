@@ -4,14 +4,14 @@ import { isDict, type ApprovalAction } from "./contracts";
 import { GateError } from "./errors";
 import { hasVisibleText } from "./format";
 import { callGate, cleanId } from "./gate";
-import { resolveSession, SESSION_COOKIE } from "./session";
+import { resolveAccess } from "./access";
 
 const PASSED_ON = ["Content-Type", "Content-Disposition"];
 const MAX_NAME = 200;
 const MAX_COMMENT = 4000;
 
 function sessionOf(request: NextRequest): string {
-  return resolveSession(request.headers, request.cookies.get(SESSION_COOKIE)?.value);
+  return resolveAccess(request.headers, (name) => request.cookies.get(name)?.value).session;
 }
 
 async function forward(

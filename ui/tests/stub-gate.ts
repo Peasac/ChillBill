@@ -2,7 +2,7 @@
  * In-memory stand-in for the gate's HTTP API (docs/interfaces.md). Tests only.
  * Run by hand with `npm run stub-gate`, then start the app with GATE_URL=http://localhost:8000.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type {
@@ -273,10 +273,62 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
 export interface StubGate {
   url: string;
   session(id: string): StubSession;
+  /** Visitor addresses that came with login attempts. */
+  clients: string[];
+  useUpBudget(): void;
+  endSandboxes(): void;
   close(): Promise<void>;
 }
 
-export async function startStubGate(port = 0, history = 0): Promise<StubGate> {
+/**
+ * With `token`, the stub also behaves like the public service: it refuses callers without the
+ * token, and serves the sandbox, the demo, the budget and the login limit.
+ */
+export async function startStubGate(port = 0, history = 0, token = ""): Promise<StubGate> {
+  const live = new Set<string>();
+  const demos = new Map<string, unknown>();
+  const attempts = new Map<string, number>();
+  const clients: string[] = [];
+  let exhausted = false;
+
+  /** Answers of `gate/public/app.py`. Null means the request is for the gate itself. */
+  function publicAnswer(request: IncomingMessage, path: string, body: unknown): [number, unknown] | null {
+    const id = String(request.headers["x-session-id"] ?? "default");
+    const client = String(request.headers["x-client-ip"] ?? "");
+    if (request.headers["x-service-token"] !== token) return [401, { detail: "no", code: "unauthorized" }];
+    if (id.startsWith("sbx-") && !live.has(id)) return [410, { detail: "ended", code: "sandbox_ended" }];
+    const route = `${request.method} ${path}`;
+    if (route === "POST /login-attempts") {
+      clients.push(client);
+      attempts.set(client, (attempts.get(client) ?? 0) + 1);
+      return attempts.get(client)! > 5 ? [429, { detail: "slow", code: "login_limited" }] : [200, {}];
+    }
+    if (route === "POST /sandbox") {
+      if (live.size >= 3) return [503, { detail: "full", code: "sandbox_full" }];
+      const created = `sbx-${randomUUID()}`;
+      live.add(created);
+      return [200, { session_id: created, expires_at: Math.floor(Date.now() / 1000) + 1800 }];
+    }
+    if (route === "DELETE /sandbox") return [200, { ended: live.delete(id) }];
+    if (route === "GET /budget") {
+      const caps = { call_cap: 500, cost_cap_usd: 1 };
+      return [200, { day: "2026-12-23", calls: exhausted ? 500 : 12, cost_usd: 0.0123, ...caps, exhausted }];
+    }
+    if (route === "GET /demo") {
+      const examples = [{ id: "clean", title: "Clean invoice", description: "All agree.", prompt: "Post INV-1" }];
+      return [200, { examples, run: demos.get(id) ?? null, budget_exhausted: exhausted }];
+    }
+    if (route === "POST /demo") {
+      if (exhausted) return [503, { detail: "used up", code: "budget" }];
+      const step = { tool: "post_invoice", args: { invoice_id: "INV-1" }, status: "PENDING_APPROVAL" };
+      const run = { example: (body as { example: string }).example, state: "done", model_calls: 4 };
+      const steps = [{ ...step, reasons: ["Held for a person"], approval_id: "apr-pay" }];
+      demos.set(id, { ...run, steps, message: "Report", problem: null, after_seq: 0 });
+      return [202, demos.get(id)];
+    }
+    return null;
+  }
+
   const sessions = new Map<string, StubSession>();
   const session = (id: string) => {
     const known = sessions.get(id) ?? new StubSession(id, history);
@@ -290,6 +342,11 @@ export async function startStubGate(port = 0, history = 0): Promise<StubGate> {
       response.end(JSON.stringify(body));
     };
     const url = new URL(request.url ?? "/", "http://stub");
+    if (token) {
+      const wanted = url.pathname === "/demo" && request.method === "POST";
+      const found = publicAnswer(request, url.pathname, wanted ? await readJson(request) : null);
+      if (found) return send(...found);
+    }
     const state = session(String(request.headers["x-session-id"] ?? "default"));
     const [root, id, verb] = url.pathname.split("/").slice(1).map(decodeURIComponent);
 
@@ -341,6 +398,11 @@ export async function startStubGate(port = 0, history = 0): Promise<StubGate> {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     session,
+    clients,
+    useUpBudget: () => {
+      exhausted = true;
+    },
+    endSandboxes: () => live.clear(),
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

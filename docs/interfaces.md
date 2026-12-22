@@ -108,6 +108,15 @@ Audit fields other modules read: `detail["llm"]`, `detail["usage"]` and the rule
 `EVIDENCE-UNAVAILABLE`. An allowed write is logged as a DECISION record with status
 `ALLOWED`, then an EXECUTION record with the outcome.
 
+### Public deployment
+
+Off by default. `gate/public/` wraps the gate when one of its variables is set.
+
+- With `GATE_SERVICE_TOKEN` set, everything except `/health` and `/mcp` needs the header
+  `X-Service-Token`. `/mcp` needs a live sandbox session or `GATE_AGENT_TOKEN`.
+- Session IDs that start with `sbx-` are reserved for sandboxes.
+- Extra routes, for the UI: `/budget`, `/login-attempts`, `/sandbox`, `/demo`.
+
 ## Agents
 
 `AgentResult.error` has the form `ExceptionType: message`. A failed lookup gives

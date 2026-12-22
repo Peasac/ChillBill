@@ -18,6 +18,10 @@ const health = {
   replicas: 1,
 };
 
+// Used by both public services. Railway's edge overwrites this header, so a client cannot
+// make it up. X-Forwarded-For is never read.
+const shared = { APP_ENV: "production", SANDBOX_MODE: "1", CLIENT_IP_HEADER: "x-real-ip" };
+
 export default defineRailway(() => {
   // No authentication: never give this service a public domain.
   const erp = service("erp-mock", {
@@ -33,14 +37,22 @@ export default defineRailway(() => {
     build: python,
     start: "python -m gate",
     env: {
+      ...shared,
       PORT: "8000",
+      GATE_SERVICE_TOKEN: preserve(),
+      // Only if you connect an agent of your own; see deploy/README.md.
+      // GATE_AGENT_TOKEN: preserve(),
       DATABASE_URL: preserve(),
       ERP_URL: "http://${{erp-mock.RAILWAY_PRIVATE_DOMAIN}}:8001",
       GATE_MODE: "chillbill_full",
       ALLOW_MODE_OVERRIDE: "0",
       LLM_PROVIDER: "gemini",
       LLM_TEMPERATURE: "0",
+      LLM_TIMEOUT_S: "60",
+      LLM_DAILY_CALL_CAP: "500",
+      LLM_DAILY_BUDGET_USD: preserve(),
       GEMINI_API_KEY: preserve(),
+      AGENT_MODEL: preserve(),
       VERIFIER_MODEL: preserve(),
       JUDGE_MODEL: preserve(),
       LLM_PRICE_IN_PER_M: preserve(),
@@ -52,7 +64,11 @@ export default defineRailway(() => {
     ...health,
     build: { builder: "DOCKERFILE", dockerfilePath: "deploy/Dockerfile.ui" },
     env: {
+      ...shared,
       PORT: "3000",
+      // Set once, on the gate.
+      GATE_SERVICE_TOKEN: "${{gate.GATE_SERVICE_TOKEN}}",
+      UI_PASSWORD: preserve(),
       GATE_URL: "http://${{gate.RAILWAY_PRIVATE_DOMAIN}}:8000",
     },
   });

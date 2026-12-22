@@ -4,19 +4,36 @@ Railway runs the three services and Neon holds the database. You run every comma
 logs in, spends money or handles a secret. Never paste a secret into a chat, an issue or a
 file in this repository.
 
-## Not ready for the public yet
+## What protects a public deployment
 
-These parts of docs/spec.md §6.8 are **not built**:
+| Protection | How it works |
+|---|---|
+| Approval inbox | Needs `UI_PASSWORD`. Logins last 8 hours and end on logout or when the password changes. The approver's name is still required. |
+| Gate | Approvals, audit, metrics and everything else accept only the UI, which holds `GATE_SERVICE_TOKEN`. An agent can propose writes but never approve them. |
+| MCP | `POST /mcp` needs a live sandbox session ID, or `GATE_AGENT_TOKEN` for your own agents. |
+| Sandbox | Each visitor starts a session of their own with invented data. It ends after 30 minutes, and then its ERP data, approvals and audit records are deleted. |
+| Limits per address | 5 logins in 15 minutes; 6 sandboxes, 10 demo runs and 30 MCP writes an hour; 60 MCP requests a minute |
+| LLM budget | A daily cap on calls and cost, stored in the database. When it is reached, no call is sent: the demo says so, and the gate holds writes for a person. |
 
-- login on the approval inbox: anyone who can open the UI or the gate can approve payments
-- sandbox sessions: visitors share the `default` session unless they choose another, and
-  nothing resets or expires it
-- rate limits
-- the daily LLM budget cap
+**Password and public demo.** A visitor without the password can only use, and approve in,
+their own sandbox. Every other session needs the password. A logged-in approver cannot open
+a visitor's sandbox. A visitor may give their session ID, the part of the
+`chillbill_sandbox` cookie between the dots, to an agent of their own. That ID works for
+MCP only: approving also needs the signed cookie.
 
-They must be in place before you give any service a public domain. Until then you can follow
-steps 1 to 6 and stop: without a domain nothing is reachable from the internet. Do not add
-the `RAILWAY_TOKEN` secret for automatic deployments yet either.
+All this is off unless the variables below are set, so local development is unchanged. With
+`APP_ENV=production` the gate and the UI refuse to start without their secrets, and the gate
+also without a working LLM cap.
+
+Limits to know:
+
+- Limits, demo runs and logouts are kept in memory. A restart forgets them, and a login that
+  was logged out before the restart works again until it expires. The LLM budget is not affected.
+- Many addresses together can use up the daily budget. The demo then rests until 00:00 UTC.
+- The caps cover calls made by the gate. Set a quota for the key in Google's console too,
+  because one call is retried up to twice after a server error and counts once.
+- The sandbox shares the database with your own sessions. Use a separate Neon project if you
+  ever keep anything there that matters.
 
 ## Files
 
@@ -28,6 +45,7 @@ the `RAILWAY_TOKEN` secret for automatic deployments yet either.
 | `compose.prod.yml` | local check of the production setup |
 | `compose.erp-port.yml` | publishes the ERP on `127.0.0.1:8001` for local work |
 | `smoke.py` | end-to-end check of a running stack, without LLM calls |
+| `make_demo_tasks.py` | writes the demo's examples to `gate/public/demo_tasks.json`, without the answers |
 
 There is no `railway.toml`. Railway no longer accepts it for new services and stops reading
 existing ones on 2027-01-01. `railway.ts` replaces it.
@@ -35,6 +53,8 @@ existing ones on 2027-01-01. `railway.ts` replaces it.
 ## Check locally first
 
 ```
+export GATE_SERVICE_TOKEN=$(openssl rand -hex 32)
+export UI_PASSWORD=$(openssl rand -hex 12)
 docker compose -f deploy/compose.prod.yml up --build -d --wait
 uv run python deploy/smoke.py
 docker compose -f deploy/compose.prod.yml down -v
@@ -42,7 +62,9 @@ docker compose -f deploy/compose.prod.yml down -v
 
 It uses ports 8000 and 3000, like the development stack, so stop that one first. To test
 against Neon, set `PROD_DATABASE_URL` in your shell to the Neon connection string. Without
-a Gemini key the gate holds every write that the rules allow and the LLM would review.
+a Gemini key the gate holds every write that the rules allow and the LLM would review, and
+the demo stops with an error. These commands are for a POSIX shell such as Git Bash;
+`echo $UI_PASSWORD` shows the password you just made.
 
 ## 1. Neon database
 
@@ -90,11 +112,38 @@ secrets out of your shell history.
 | `erp-mock` | `DATABASE_URL` | the Neon string |
 | `gate` | `DATABASE_URL` | the same Neon string |
 | `gate` | `GEMINI_API_KEY` | your key |
-| `gate` | `VERIFIER_MODEL`, `JUDGE_MODEL` | a current low-cost Gemini model name |
-| `gate` | `LLM_PRICE_IN_PER_M`, `LLM_PRICE_OUT_PER_M` | that model's price in USD per million tokens |
+| `gate` | `AGENT_MODEL`, `VERIFIER_MODEL`, `JUDGE_MODEL` | a current low-cost Gemini model name |
+| `gate` | `LLM_PRICE_IN_PER_M`, `LLM_PRICE_OUT_PER_M` | its price in USD per million tokens. With different models, use the highest price. |
+| `gate` | `LLM_DAILY_BUDGET_USD` | the most you want to spend on Gemini per day, such as `1` |
+| `gate` | `GATE_SERVICE_TOKEN` | a new secret from `openssl rand -hex 32` |
+| `ui` | `UI_PASSWORD` | the approvers' password, at least 12 characters. Use a password manager to make it. |
 
 Save or deploy the staged changes if the dashboard asks. Everything else is set by
-`railway.ts`.
+`railway.ts`, which also passes the service token on to `ui`.
+
+### All deployment variables
+
+| Service | Variable | Default | Meaning |
+|---|---|---|---|
+| both | `APP_ENV` | `development` | `production` makes the secrets and the caps mandatory |
+| both | `GATE_SERVICE_TOKEN` | none | shared secret of 32 characters or more. Setting it closes the gate to everybody but the UI. |
+| both | `SANDBOX_MODE` | off | `1` turns on the sandbox and the demo |
+| both | `CLIENT_IP_HEADER` | none | the header in which your proxy puts the visitor's address, replacing what the client sent. `x-real-ip` on Railway. |
+| `ui` | `UI_PASSWORD` | none | 12 characters or more; needs the service token, and the other way round |
+| `gate` | `GATE_AGENT_TOKEN` | none | lets your own agents use MCP outside the sandbox, with `Authorization: Bearer ...` |
+| `gate` | `LLM_DAILY_CALL_CAP` | none | most LLM calls per UTC day; `0` stops all calls |
+| `gate` | `LLM_DAILY_BUDGET_USD` | none | most LLM cost per UTC day; needs both prices |
+| `gate` | `SANDBOX_MINUTES`, `SANDBOX_MAX_SESSIONS` | 30, 50 | lifetime of a sandbox, and how many may exist |
+| `gate` | `DEMO_MAX_CONCURRENT`, `DEMO_TIMEOUT_S` | 2, 180 | demo runs at the same time, and seconds per run |
+| `gate` | `RATE_MCP_PER_MINUTE`, `RATE_MCP_WRITES_PER_HOUR` | 60, 30 | per address, for sandbox sessions |
+| `gate` | `RATE_DEMO_PER_HOUR`, `RATE_SANDBOX_PER_HOUR` | 10, 6 | per address |
+| `gate` | `LOG_FORMAT` | `text`, or `json` in production | JSON logs hold no secrets, prompts, or readable session IDs |
+
+Without `CLIENT_IP_HEADER` the UI cannot know who a visitor is, so all visitors share one
+limit. Never name a header that your proxy only passes on: visitors could then invent
+addresses. `X-Forwarded-For` is not read.
+
+If you use `GATE_AGENT_TOKEN`, also uncomment it in `railway.ts`, or the next apply deletes it.
 
 ## 5. Settings
 
@@ -121,15 +170,14 @@ This uploads your working folder, including uncommitted changes, but not files l
 
 ## 7. Public addresses
 
-Only after the missing protections above are built:
-
 ```
 railway domain --service gate --port 8000
 railway domain --service ui --port 3000
 ```
 
-Never create a domain for `erp-mock`. It has no authentication and would let anyone go
-around the gate.
+The domain for `gate` is only needed for agents that connect from outside. The demo works
+without it. Never create a domain for `erp-mock`. It has no authentication and would let
+anyone go around the gate.
 
 ## 8. Smoke test
 
@@ -137,8 +185,20 @@ around the gate.
 uv run python deploy/smoke.py --gate https://GATE-DOMAIN --ui https://UI-DOMAIN
 ```
 
-It writes to a session of its own and calls no LLM. Once the inbox has a login, the script
-needs credentials and has to be extended.
+It checks that strangers are refused, then starts a sandbox like a visitor and works in it.
+It needs no password and calls no LLM.
+
+Then check by hand that addresses cannot be forged. Send 61 requests within a minute, each
+with an invented address. The last must answer 429; if all answer 401, stop and remove the
+domains, because the limits do not work:
+
+```
+for i in $(seq 61); do curl -s -o /dev/null -w "%{http_code}\n" -X POST \
+  -H "X-Real-Ip: 9.9.9.$i" -H "X-Forwarded-For: 9.9.9.$i" https://GATE-DOMAIN/mcp; done | tail -1
+```
+
+Finally open the UI, start a sandbox and run each demo task once. This does call Gemini.
+Compare the cost on the metrics page with Google's console.
 
 ## Logs and rollback
 
@@ -154,7 +214,10 @@ deployment, and **Rollback**. This restores the image and the variables, not the
 For the database, use Neon's restore from history.
 
 Keep `gate` at one replica. It holds a lock in memory that stops two related writes from
-passing at the same time.
+passing at the same time, and the limits and the list of sandboxes are in memory too.
+
+**Emergency stop.** Set `LLM_DAILY_CALL_CAP` to `0` to stop all LLM calls, set
+`SANDBOX_MODE` to `0` on both services to close the demo, or remove the public domains.
 
 ## Automatic deployment
 
@@ -177,11 +240,15 @@ It runs all the time and counts towards the Railway bill. Neon can sleep when id
 
 **Azure Container Apps.** Push the images to a registry and create three apps in one
 environment. Give `erp-mock` internal ingress and `ui` external ingress. Store
-`DATABASE_URL` and `GEMINI_API_KEY` as secrets, use `/health` for the probes, and limit
+`DATABASE_URL`, `GEMINI_API_KEY`, `GATE_SERVICE_TOKEN` and `UI_PASSWORD` as secrets, find out
+which header holds the client address there before setting `CLIENT_IP_HEADER`, use `/health` for the probes, and limit
 `gate` to one replica. Neon still works as the database. There is no Bicep file yet.
 
 **AWS EC2.** On a machine with at least 2 GB of memory, install Docker, clone the
-repository, export `PROD_DATABASE_URL`, `GEMINI_API_KEY` and `PROD_LLM_MODEL`, and start
+repository, export `PROD_DATABASE_URL`, `GEMINI_API_KEY`, `PROD_LLM_MODEL`,
+`GATE_SERVICE_TOKEN`, `UI_PASSWORD` and `CLIENT_IP_HEADER=x-real-ip`, and start
 `deploy/compose.prod.yml`. The ports are bound to `127.0.0.1`, so put a reverse proxy with
 TLS, such as Caddy, in front of `ui`, and open only ports 80, 443 and your own SSH access.
+The proxy must overwrite `X-Real-IP` with the address of the client; in Caddy that is
+`header_up X-Real-IP {remote_host}`.
 You handle updates and backups.

@@ -9,11 +9,13 @@ const LINKS = [
   { href: "/metrics", label: "Metrics", owns: "/metrics" },
 ];
 
-export function Nav() {
+const DEMO = { href: "/demo", label: "Demo", owns: "/demo" };
+
+export function Nav({ demo = false }: { demo?: boolean }) {
   const path = usePathname();
   return (
     <nav aria-label="Main">
-      {LINKS.map(({ href, label, owns }) => (
+      {(demo ? [DEMO, ...LINKS] : LINKS).map(({ href, label, owns }) => (
         <Link
           key={href}
           href={href}

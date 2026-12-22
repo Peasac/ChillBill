@@ -29,24 +29,24 @@ function named<T>(python: string, check: (value: unknown, path: string) => T): C
 }
 
 const text = (v: unknown, p: string) => (typeof v === "string" ? v : fail(p, "a string"));
-const string = named("str", text);
-const datetime = named("datetime", text);
-const float = named("float", (v, p) => {
+export const string = named("str", text);
+export const datetime = named("datetime", text);
+export const float = named("float", (v, p) => {
   const value = toNumbers(v);
   return typeof value === "number" ? value : fail(p, "a number");
 });
-const int = named("int", (v, p) => {
+export const int = named("int", (v, p) => {
   const value = toNumbers(v);
   return Number.isInteger(value) ? (value as number) : fail(p, "a whole number");
 });
-const boolean = named("bool", (v, p) => (typeof v === "boolean" ? v : fail(p, "a boolean")));
+export const boolean = named("bool", (v, p) => (typeof v === "boolean" ? v : fail(p, "a boolean")));
 /** Free-form data, only ever displayed, so its numbers keep every digit. */
-const dict = named("dict[str, Any]", (v, p) => {
+export const dict = named("dict[str, Any]", (v, p) => {
   const value = exactText(v);
   return isDict(value) ? value : fail(p, "an object");
 });
 
-const nullable = <T>(check: Check<T>): Check<T | null> =>
+export const nullable = <T>(check: Check<T>): Check<T | null> =>
   named(`${check.python} | None`, (v, p) => (v === null || v === undefined ? null : check(v, p)));
 
 export const list = <T>(check: Check<T>): Check<T[]> =>
@@ -61,7 +61,7 @@ function oneOf<const T extends readonly string[]>(python: string, ...values: T) 
   return Object.assign(check, { values });
 }
 
-function object<S extends Record<string, Check<unknown>>>(python: string, shape: S) {
+export function object<S extends Record<string, Check<unknown>>>(python: string, shape: S) {
   type Out = { [K in keyof S]: Infer<S[K]> };
   const check = named(python, (v, p) => {
     const source = isDict(v) ? v : fail(p, "an object");

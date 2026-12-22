@@ -4,6 +4,7 @@
 !uv.lock
 !shared
 !erp_mock
+!agents
 !gate
 !ui
 **/__pycache__
