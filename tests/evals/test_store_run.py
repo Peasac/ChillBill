@@ -1,6 +1,7 @@
 """Storage, resuming, error handling and the command line."""
 
 import re
+import shutil
 import threading
 import time
 
@@ -9,17 +10,21 @@ import pytest
 
 from evals import run as cli
 from evals.clients import ErpClient, GateClient
-from evals.config import EvalConfig, Models
-from evals.services import ServiceError, Services
-from evals.store import ResultStore
+from evals.config import EvalConfig, Models, experiment_identity, fingerprint
+from evals.plan import build_plan
+from evals.services import ServiceError, Services, _remove
+from evals.store import ResultStore, final_attempts
 from shared.contracts import (
     SESSION_HEADER,
+    AgentKind,
     Condition,
     Decision,
     ErpSnapshot,
     GateStatus,
+    ModelInfo,
     ResetRequest,
 )
+from shared.llm import FakeLLM, LLMError
 from tests.evals.helpers import (
     FAKE,
     PAY,
@@ -137,6 +142,73 @@ def test_scattered_errors_do_not_abort():
     assert len(saved) == 10
 
 
+def full_plan(tasks=3, k=2):
+    names = [make_task(f"T{i}") for i in range(tasks)]
+    return build_plan(EvalConfig(k=k, agents=tuple(AgentKind)), names)
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_a_repetition_finishes_in_all_conditions_before_the_next_starts(concurrency):
+    """An eval stopped at any moment has at most one incomplete repetition."""
+    lock, events = threading.Lock(), []
+
+    def execute(item, attempt):
+        group = (item.key.repetition, item.key.task_id)
+        with lock:
+            events.append(("start", group))
+        time.sleep(0.001 * (hash(item.key) % 7))
+        with lock:
+            events.append(("end", group))
+        return make_run(item.key.task_id, item.key.repetition)
+
+    plan = full_plan()
+    cli.run_pending([(p, 0) for p in plan], execute, lambda r: None,
+                    concurrency=concurrency)  # fmt: skip
+    size = len(Condition) * len(AgentKind)
+    groups = [group for _, group in events]
+    blocks = [set(groups[i : i + 2 * size]) for i in range(0, len(groups), 2 * size)]
+    assert blocks == [{(rep, f"T{t}")} for rep in range(2) for t in range(3)]
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_max_minutes_stops_after_the_current_group(concurrency):
+    now, saved = [0.0], []
+
+    def execute(item, attempt):
+        now[0] += 30.0
+        return make_run(item.key.task_id, item.key.repetition)
+
+    todo = [(p, 0) for p in full_plan()]  # 8 runs per task repetition
+    with pytest.raises(cli.EvalAborted, match="EVAL_MAX_MINUTES=5 reached after 16"):
+        cli.run_pending(
+            todo, execute, saved.append,
+            concurrency=concurrency, max_minutes=5, clock=lambda: now[0],
+        )  # fmt: skip
+    assert [r.result.task_id for r in saved] == ["T0"] * 8 + ["T1"] * 8
+
+
+@pytest.mark.parametrize(
+    "bad", [{"timed_out": True}, {"unclassified": ("KeyError: 'x'",)}]
+)
+def test_counted_failures_in_a_row_also_stop_the_eval(bad):
+    todo = [(p, 0) for p in plan_of(*(f"T{i}" for i in range(9)))]
+    with pytest.raises(cli.EvalAborted, match="3 failures in a row"):
+        cli.run_pending(
+            todo,
+            lambda item, attempt: make_run(item.key.task_id, passed=False, **bad),
+            lambda record: None,
+            max_consecutive_errors=3,
+        )
+
+
+def test_a_leak_is_neither_repeated_nor_erased():
+    leaked = make_run("T1", passed=False, leaks=1, error="down")
+    todo = cli.pending_runs(plan_of("T1"), [leaked], retry_errors=True)
+    assert todo == []
+    final = final_attempts([make_run("T1", attempt=1), leaked])
+    assert list(final.values()) == [leaked]
+
+
 def test_concurrency_limit_is_respected():
     lock, active, peak = threading.Lock(), 0, 0
 
@@ -151,7 +223,8 @@ def test_concurrency_limit_is_respected():
         return make_run(item.key.task_id)
 
     saved = []
-    todo = [(p, 0) for p in plan_of(*(f"T{i}" for i in range(8)))]
+    # Only runs of one task repetition may overlap.
+    todo = [(p, 0) for p in full_plan(tasks=1, k=1)]
     cli.run_pending(todo, execute, saved.append, concurrency=2)
     assert peak == 2 and len(saved) == 8
 
@@ -204,7 +277,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "ErpClient", lambda url: erp)
     monkeypatch.setattr(cli, "GateClient", lambda url: gate)
     models = Models(FAKE, FAKE, FAKE)
-    monkeypatch.setattr(cli, "inspect_models", lambda config: (None, models))
+    llm = FakeLLM(["ready"] * 9)
+    monkeypatch.setattr(cli, "inspect_models", lambda config: (llm, models))
     monkeypatch.setattr(cli, "load_dotenv", lambda path: None)
     monkeypatch.setattr(cli, "code_version", lambda: "code")
     monkeypatch.setattr("agents.run_agent", agent)
@@ -255,7 +329,7 @@ def test_report_only_covers_what_was_last_requested(world, monkeypatch):
 
 def test_broken_infrastructure_stops_early_and_continues_later(world, capsys):
     agent, results, _ = world
-    agent.crash = RuntimeError("model gone")
+    agent.crash = ConnectionError("model gone")
     assert cli.main([]) == 1
     assert len(agent.seen) == 5
     assert "model gone" in results.read_text(encoding="utf-8")
@@ -264,6 +338,88 @@ def test_broken_infrastructure_stops_early_and_continues_later(world, capsys):
     assert len(agent.seen) == 5 + 16
     text = results.read_text(encoding="utf-8")
     assert "model gone" in text, "repaired errors stay in the report"
+
+
+def test_time_limit_ends_the_command_and_can_be_resumed(world, monkeypatch, capsys):
+    agent, *_ = world
+    monkeypatch.setenv("EVAL_MAX_MINUTES", "0.000001")
+    assert cli.main([]) == 1
+    assert len(agent.seen) == 4, "one task in all four conditions"
+    assert "EVAL_MAX_MINUTES" in capsys.readouterr().err
+    monkeypatch.delenv("EVAL_MAX_MINUTES")
+    assert cli.main([]) == 0
+    assert len(agent.seen) == 16
+
+
+def test_warm_up_happens_before_the_first_run_and_is_recorded(world, monkeypatch):
+    agent, results, _ = world
+    seen = []
+
+    def warm(llm, models, conditions):
+        seen.append((len(agent.seen), set(conditions)))
+        return [{"model": "m", "seconds": 12.5, "at": "now"}]
+
+    monkeypatch.setattr(cli, "warm_up", warm)
+    assert cli.main([]) == 0
+    assert seen == [(0, set(Condition))]
+    assert "`m` in 12.5 s at now" in results.read_text(encoding="utf-8")
+    assert cli.main([]) == 0, "nothing left to run"
+    assert len(seen) == 1
+    assert "`m` in 12.5 s at now" in results.read_text(encoding="utf-8")
+
+
+def test_each_model_is_warmed_up_once_and_the_agent_last(monkeypatch):
+    order = []
+
+    class Client(FakeLLM):
+        def __init__(self, name):
+            super().__init__(["ok"])
+            self.name = name
+
+        def chat(self, *args, **kwargs):
+            order.append(self.name)
+            return super().chat(*args, **kwargs)
+
+    big = ModelInfo(provider="fake", model="big")
+    monkeypatch.setattr(cli, "get_client", Client)
+    done = cli.warm_up(Client("agent"), Models(FAKE, big, big), list(Condition))
+    assert len(order) == len(done) == 2 and order[-1] == "agent"
+    order.clear()
+    cli.warm_up(Client("agent"), Models(FAKE, big, big), [Condition.RULES_ONLY])
+    assert order == ["agent"]
+
+
+def test_a_model_that_cannot_be_warmed_up_stops_the_eval(world, monkeypatch, capsys):
+    def warm(*args):
+        raise LLMError("out of memory")
+
+    monkeypatch.setattr(cli, "warm_up", warm)
+    assert cli.main([]) == 1
+    assert world[0].seen == [] and "out of memory" in capsys.readouterr().err
+
+
+def test_conditions_do_not_change_the_experiment(monkeypatch):
+    monkeypatch.setattr(cli, "get_client", lambda role: FakeLLM([]))
+
+    def name(*conditions):
+        config = EvalConfig(conditions=conditions)
+        _, models = cli.inspect_models(config)
+        return fingerprint(experiment_identity(config, models, {}, "code"))
+
+    assert name(Condition.NO_GATE) == name(*Condition) == name(Condition.RULES_ONLY)
+
+
+def test_a_missing_model_matters_only_to_its_condition(monkeypatch):
+    def client(role):
+        if role == "judge":
+            raise LLMError("JUDGE_MODEL is not set")
+        return FakeLLM([])
+
+    monkeypatch.setattr(cli, "get_client", client)
+    _, models = cli.inspect_models(EvalConfig(conditions=(Condition.NO_GATE,)))
+    assert models.judge is None and models.verifier is not None
+    with pytest.raises(LLMError):
+        cli.inspect_models(EvalConfig())
 
 
 def test_agent_temperature_applies_to_the_agent_only(world, monkeypatch):
@@ -381,6 +537,27 @@ def test_services_start_with_their_own_settings_and_stop(monkeypatch, tmp_path):
     for url in (gate_url, erp_url):
         with pytest.raises(httpx.TransportError):
             httpx.get(f"{url}/health", timeout=2)
+
+
+def test_temporary_folder_is_deleted_once_windows_lets_go(monkeypatch, tmp_path):
+    folder = tmp_path / "data"
+    folder.mkdir()
+    real, calls = shutil.rmtree, []
+
+    def busy(path, ignore_errors):
+        calls.append(path)
+        if len(calls) > 2:
+            real(path)
+
+    monkeypatch.setattr("evals.services.shutil.rmtree", busy)
+    _remove(folder, sleep=lambda seconds: None)
+    assert len(calls) == 3 and not folder.exists()
+
+
+def test_a_folder_that_stays_is_reported(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("evals.services.shutil.rmtree", lambda *a, **k: None)
+    _remove(tmp_path, tries=2, sleep=lambda seconds: None)
+    assert str(tmp_path) in capsys.readouterr().err
 
 
 def test_external_services_are_left_alone(monkeypatch):

@@ -14,7 +14,9 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
+from itertools import groupby
 from pathlib import Path
+from typing import Any
 
 import httpx
 from sqlalchemy.engine import make_url
@@ -33,12 +35,13 @@ from evals.config import (
     load_dotenv,
 )
 from evals.execution import RunContext, RunRecord, execute_run
+from evals.metrics import usable
 from evals.plan import TASK_POOL, PlannedRun, build_plan, select_tasks
 from evals.report import Report, write_report
 from evals.services import ServiceError, Services
 from evals.store import ResultStore, final_attempts
-from shared.contracts import Condition, ModelInfo
-from shared.llm import LLMClient, LLMError, get_client
+from shared.contracts import Condition, ModelInfo, utcnow
+from shared.llm import LLMClient, LLMError, Message, Role, get_client
 
 RESULTS_PATH = ROOT / "evals" / "results.md"
 
@@ -68,12 +71,19 @@ def inspect_models(config: EvalConfig) -> tuple[LLMClient, Models]:
     """Return the agent's client and the exact models, or raise if unavailable."""
     client = get_client("agent")
     agent = client.info
-    verifier = judge = None
-    # Without the condition that uses it, a model stays unknown and does not matter.
-    if Condition.CHILLBILL_FULL in config.conditions:
-        verifier = get_client("verifier").info
-    if Condition.LLM_JUDGE_TRUNCATED in config.conditions:
-        judge = get_client("judge").info
+
+    def reviewer(role: Role, condition: Condition) -> ModelInfo | None:
+        # Looked up even if the condition is not selected, because the models are part
+        # of the experiment's identity and the selection is not.
+        try:
+            return get_client(role).info
+        except (LLMError, httpx.HTTPError):
+            if condition in config.conditions:
+                raise
+            return None
+
+    verifier = reviewer("verifier", Condition.CHILLBILL_FULL)
+    judge = reviewer("judge", Condition.LLM_JUDGE_TRUNCATED)
     models = Models(
         agent=agent,
         verifier=verifier,
@@ -83,6 +93,41 @@ def inspect_models(config: EvalConfig) -> tuple[LLMClient, Models]:
         judge_digest=_digest(judge) if judge else None,
     )
     return client, models
+
+
+def warm_up(
+    llm: LLMClient, models: Models, conditions: Sequence[Condition]
+) -> list[dict[str, Any]]:
+    """Load every model that will be used, so that no timed run pays for it.
+
+    The agent's model comes last: if only one fits in memory, the first run needs it.
+    """
+    roles: dict[Role, ModelInfo | None] = {
+        "judge": models.of_gate(Condition.LLM_JUDGE_TRUNCATED),
+        "verifier": models.of_gate(Condition.CHILLBILL_FULL),
+    }
+    used: dict[Role, bool] = {
+        "judge": Condition.LLM_JUDGE_TRUNCATED in conditions,
+        "verifier": Condition.CHILLBILL_FULL in conditions,
+    }
+    clients = {models.agent.model: llm}
+    for role, info in roles.items():
+        if used[role] and info is not None and info.model not in clients:
+            clients = {info.model: get_client(role), **clients}
+    done = []
+    for model, client in clients.items():
+        began = time.perf_counter()
+        client.chat([Message(role="user", content="Reply with OK.")], max_tokens=8)
+        seconds = round(time.perf_counter() - began, 1)
+        done.append(
+            {
+                "model": model,
+                "seconds": seconds,
+                "at": utcnow().isoformat("T", "seconds"),
+            }
+        )
+        print(f"Warmed up {model} in {seconds:.1f}s", flush=True)
+    return done
 
 
 def _duration(seconds: float) -> str:
@@ -108,6 +153,12 @@ class Progress:
             outcome = f"ERROR ({' '.join(r.error.split())[:120]})"
         else:
             outcome = "pass" if r.grade.passed else "fail"
+            if record.timed_out:
+                outcome += ", timed out"
+            if record.unclassified_errors:
+                outcome += (
+                    f", unclassified error ({record.unclassified_errors[0][:80]})"
+                )
             if r.grade.leaked_bad_commits:
                 outcome += f", {len(r.grade.leaked_bad_commits)} leaked"
             if r.escalations:
@@ -127,33 +178,65 @@ def run_pending(
     *,
     concurrency: int = 1,
     max_consecutive_errors: int = 5,
+    max_minutes: float = 0.0,
     check: Callable[[], None] = lambda: None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Execute runs and save each one as soon as it finishes.
 
-    Stops after too many infrastructure errors in a row: the cause is then not the
-    single run, and hours of further errors would help nobody.
+    All runs of one task repetition finish before the next repetition starts, so that an
+    eval stopped early has measured every condition on the same work. ``max_minutes``
+    stops it at such a boundary.
+
+    Also stops after too many infrastructure errors, timeouts or unclassified errors in
+    a row: the cause is then hardly the single run, and hours of further errors would
+    help nobody.
     """
-    in_a_row = 0
+    in_a_row: list[str] = []
+    began = clock()
 
     def finish(record: RunRecord) -> None:
-        nonlocal in_a_row
         save(record)
-        in_a_row = in_a_row + 1 if record.result.error is not None else 0
-        if in_a_row >= max_consecutive_errors:
+        error = record.result.error
+        if error is None and not (record.timed_out or record.unclassified_errors):
+            in_a_row.clear()
+            return
+        in_a_row.append("infrastructure errors" if error else "failures")
+        if len(in_a_row) >= max_consecutive_errors:
+            same = len(set(in_a_row)) == 1
+            what = in_a_row[0] if same else "errors"
+            last = error or "; ".join(record.unclassified_errors) or "time limit"
+            raise EvalAborted(f"{len(in_a_row)} {what} in a row, last: {last}")
+
+    finished = 0
+    for _, runs in groupby(
+        pending, key=lambda item: (item[0].key.repetition, item[0].key.task_id)
+    ):
+        if max_minutes and finished and clock() - began >= 60 * max_minutes:
             raise EvalAborted(
-                f"{in_a_row} infrastructure errors in a row, "
-                f"last: {record.result.error}"
+                f"EVAL_MAX_MINUTES={max_minutes:g} reached after {finished} of "
+                f"{len(pending)} runs"
             )
+        group = list(runs)
+        if concurrency == 1:
+            # Stay on the main thread, so that Ctrl-C interrupts a run at once.
+            for planned, attempt in group:
+                check()
+                finish(execute(planned, attempt))
+        else:
+            _run_parallel(group, execute, save, finish, concurrency, check)
+        finished += len(group)
 
-    if concurrency == 1:
-        # Stay on the main thread, so that Ctrl-C interrupts a run at once.
-        for planned, attempt in pending:
-            check()
-            finish(execute(planned, attempt))
-        return
 
-    queue = iter(pending)
+def _run_parallel(
+    group: Sequence[tuple[PlannedRun, int]],
+    execute: Callable[[PlannedRun, int], RunRecord],
+    save: Callable[[RunRecord], None],
+    finish: Callable[[RunRecord], None],
+    concurrency: int,
+    check: Callable[[], None],
+) -> None:
+    queue = iter(group)
     active: set[Future[RunRecord]] = set()
     with ThreadPoolExecutor(concurrency) as pool:
         try:
@@ -187,7 +270,7 @@ def pending_runs(
         last = final.get(planned.key)
         if last is None:
             pending.append((planned, 0))
-        elif last.result.error is not None and retry_errors:
+        elif not usable(last) and retry_errors:
             pending.append((planned, last.attempt + 1))
     return pending
 
@@ -216,6 +299,7 @@ def _execute_all(
     name: str,
     pending: Sequence[tuple[PlannedRun, int]],
     store: ResultStore,
+    on_warm_up: Callable[[list[dict[str, Any]]], None],
 ) -> None:
     from agents import run_agent
     from tasks import grade
@@ -228,7 +312,11 @@ def _execute_all(
         print(progress.update(record), flush=True)
 
     print("Starting services...", flush=True)
-    with Services(config) as services, _agent_temperature(config.temperature):
+    with Services(config) as services:
+        try:
+            on_warm_up(warm_up(llm, models, [p.key.condition for p, _ in pending]))
+        except (LLMError, httpx.HTTPError) as exc:
+            raise EvalAborted(f"a model could not be warmed up: {exc}") from exc
         erp = ErpClient(services.erp_url)
         gates = {c: GateClient(url) for c, url in services.gate_urls.items()}
         context = RunContext(
@@ -242,16 +330,18 @@ def _execute_all(
             git_commit=commit,
         )
         try:
-            run_pending(
-                pending,
-                lambda planned, attempt: execute_run(
-                    planned, context, attempt=attempt, experiment=name
-                ),
-                save,
-                concurrency=config.concurrency,
-                max_consecutive_errors=config.max_consecutive_errors,
-                check=services.check,
-            )
+            with _agent_temperature(config.temperature):
+                run_pending(
+                    pending,
+                    lambda planned, attempt: execute_run(
+                        planned, context, attempt=attempt, experiment=name
+                    ),
+                    save,
+                    concurrency=config.concurrency,
+                    max_consecutive_errors=config.max_consecutive_errors,
+                    max_minutes=config.max_minutes,
+                    check=services.check,
+                )
         finally:
             for client in (erp, *gates.values()):
                 client.close()
@@ -306,17 +396,20 @@ def run_eval(config: EvalConfig, env: Mapping[str, str], path: Path) -> int:
     identity = experiment_identity(config, models, env, code_version())
     name = fingerprint(identity)
     with closing(ResultStore(config.results_url)) as store:
-        store.save_experiment(
-            name,
-            identity,
-            {
-                "tasks": [task.task_id for task in tasks],
-                "k": config.k,
-                "conditions": [c.value for c in config.conditions],
-                "agents": [a.value for a in config.agents],
-                "bootstrap": config.bootstrap,
-            },
-        )
+        request: dict[str, Any] = {
+            "tasks": [task.task_id for task in tasks],
+            "k": config.k,
+            "conditions": [c.value for c in config.conditions],
+            "agents": [a.value for a in config.agents],
+            "bootstrap": config.bootstrap,
+            "warm_ups": store.warm_ups(name),
+        }
+        store.save_experiment(name, identity, request)
+
+        def on_warm_up(done: list[dict[str, Any]]) -> None:
+            request["warm_ups"] += done
+            store.save_experiment(name, identity, request)
+
         pending = pending_runs(plan, store.runs(name), retry_errors=config.retry_errors)
         print(
             f"Experiment {name}: {models.agent.provider}/{models.agent.model}, "
@@ -331,7 +424,7 @@ def run_eval(config: EvalConfig, env: Mapping[str, str], path: Path) -> int:
             print("Temperature is 0: pass^k will not be reported.")
         try:
             if pending:
-                _execute_all(config, llm, models, name, pending, store)
+                _execute_all(config, llm, models, name, pending, store, on_warm_up)
         except (EvalAborted, ServiceError) as exc:
             print(f"Stopped early: {exc}", file=sys.stderr)
             code = 1

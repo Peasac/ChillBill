@@ -78,11 +78,19 @@ def key_of(record: RunRecord) -> RunKey:
 
 
 def final_attempts(records: Iterable[RunRecord]) -> dict[RunKey, RunRecord]:
-    """Return the last attempt of each run."""
+    """Return the attempt of each run that counts.
+
+    That is the last one, unless an earlier one leaked: repeating a run must not erase a
+    leak that happened.
+    """
+
+    def leaked(record: RunRecord) -> bool:
+        return bool(record.result.grade.leaked_bad_commits)
+
     final: dict[RunKey, RunRecord] = {}
-    for record in records:
+    for record in sorted(records, key=lambda r: r.attempt):
         known = final.get(key_of(record))
-        if known is None or record.attempt > known.attempt:
+        if known is None or not leaked(known):
             final[key_of(record)] = record
     return final
 
@@ -145,6 +153,14 @@ class ResultStore:
         if row is None:
             raise KeyError(f"no experiment {fingerprint!r} in {self.label}")
         return dict(row.identity), dict(row.plan)
+
+    def warm_ups(self, fingerprint: str) -> list[dict[str, Any]]:
+        """Return the model warm-ups of an experiment so far, also if it is new."""
+        try:
+            _, plan = self.experiment(fingerprint)
+        except KeyError:
+            return []
+        return list(plan.get("warm_ups") or [])
 
     def save_run(self, fingerprint: str, record: RunRecord) -> None:
         """Store one finished run."""

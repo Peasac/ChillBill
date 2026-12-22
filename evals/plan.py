@@ -69,8 +69,9 @@ def select_tasks(tasks: Sequence[TaskSpec], limit: int) -> list[TaskSpec]:
 def build_plan(config: EvalConfig, tasks: Sequence[TaskSpec]) -> list[PlannedRun]:
     """List every run in execution order.
 
-    Conditions of one task and repetition run back to back, so an interrupted eval stays
-    paired. Their order rotates, so none always benefits from the prompt cache that the
+    Conditions of one task and repetition run back to back, and every task has its first
+    repetition before any has its second, so an interrupted eval stays paired. The order
+    of the conditions rotates, so none always benefits from the prompt cache that the
     previous one warmed.
     """
     plan: list[PlannedRun] = []

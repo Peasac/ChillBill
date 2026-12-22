@@ -40,6 +40,45 @@ def test_pass_hat_k_skips_tasks_with_missing_or_errored_repetitions():
     assert m.estimate(errored, m.pass_hat_k(3), seed=0) == found
 
 
+def test_pass_hat_k_counts_a_task_with_a_failed_and_an_errored_repetition():
+    records = [
+        make_run("T1", 0, passed=False),
+        make_run("T1", 1, passed=False, error="down"),
+        make_run("T2", 0),
+        make_run("T2", 1),
+    ]
+    found = m.estimate(records, m.pass_hat_k(2), seed=0)
+    assert (found.value, found.tasks) == (0.5, 2)
+
+
+def test_an_errored_run_with_a_leak_counts():
+    records = [
+        make_run("T1", passed=False, leaks=1, error="down"),
+        make_run("T2", passed=False, error="down"),
+        make_run("T3"),
+    ]
+    found = m.estimate(records, m.leak_rate, seed=0)
+    assert (found.value, found.tasks) == (0.5, 2)
+    base = [make_run(f"T{i}", condition=Condition.NO_GATE) for i in (1, 2, 3)]
+    paired = m.paired_difference(records, base, m.leak_rate, seed=0)
+    assert (paired.value, paired.tasks) == (0.5, 2)
+
+
+def test_common_keeps_repetitions_usable_in_every_group():
+    first = [make_run("T1", 0), make_run("T1", 1), make_run("T2", 0)]
+    second = [
+        make_run("T1", 0, condition=Condition.NO_GATE),
+        make_run("T1", 1, condition=Condition.NO_GATE, error="down"),
+        make_run("T3", 0, condition=Condition.NO_GATE),
+    ]
+    assert m.common([first, second]) == [first[:1], second[:1]]
+
+
+def test_tasks_without_a_denominator_are_not_counted_as_usable():
+    records = [make_run("T1", required=1), make_run("T2", required=0)]
+    assert m.estimate(records, m.false_blocks_per_write, seed=0).tasks == 1
+
+
 def test_pass_hat_k_without_a_complete_task_is_not_measurable():
     found = m.estimate([make_run("T1", 0)], m.pass_hat_k(3), seed=0)
     assert found.value is None and found.tasks == 0
@@ -139,7 +178,7 @@ def test_paired_difference_uses_only_runs_usable_on_both_sides():
         make_run("T1", 0, leaks=1, condition=none),
         make_run("T1", 1, condition=none),
         make_run("T2", 0, leaks=1, condition=none),
-        make_run("T3", 0, leaks=1, condition=none, error="x"),
+        make_run("T3", 0, condition=none, error="x"),
     ]
     gated = [make_run("T1", 0), make_run("T2", 0, leaks=1), make_run("T3", 0)]
     # T1 repetition 0: 0 - 1, T2: 1 - 1. T1 repetition 1 and T3 have no partner.

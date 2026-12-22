@@ -30,6 +30,18 @@ ERP_APP = "erp_mock.app:app"
 GATE_APP = "gate.app:app"
 
 
+def _remove(
+    folder: Path, *, tries: int = 40, sleep: Callable[[float], None] = time.sleep
+) -> None:
+    """Delete a folder. Windows refuses while a stopped service still closes files."""
+    for _ in range(tries):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        sleep(0.25)
+    print(f"Could not delete the temporary folder {folder}", file=sys.stderr)
+
+
 class ServiceError(RuntimeError):
     """A service did not start, or died."""
 
@@ -165,5 +177,5 @@ class Services:
             service.stop()
         self._started.clear()
         if self._data is not None:
-            shutil.rmtree(self._data, ignore_errors=True)
+            _remove(self._data)
             self._data = None

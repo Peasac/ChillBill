@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from evals.report import Report
 
 MAX_ERROR_SHARE = 0.10
+MAX_ERROR_SPREAD = 0.05
+"""Largest difference in error share between two conditions."""
 MAX_IDLE_SHARE = 0.50
 
 
@@ -35,7 +37,7 @@ def _compare_leaks(
     report: Report, agent: AgentKind, worse: Condition, better: Condition
 ) -> Check:
     name = f"{agent}: {worse} leaks more than {better}"
-    left, right = report.select(agent, worse), report.select(agent, better)
+    left, right = m.common([report.select(agent, worse), report.select(agent, better)])
     found = m.paired_difference(left, right, m.leak_rate, seed=0, samples=100)
     if found.value is None:
         return Check(name, "N/A", "No task was run in both conditions.")
@@ -80,7 +82,7 @@ def _agent_checks(report: Report, agent: AgentKind) -> list[Check]:
                 )
             )
     for condition in conditions:
-        usable = [r for r in report.select(agent, condition) if r.result.error is None]
+        usable = [r for r in report.select(agent, condition) if m.usable(r)]
         if usable:
             idle = sum(not r.result.writes_attempted for r in usable) / len(usable)
             checks.append(
@@ -95,21 +97,52 @@ def _agent_checks(report: Report, agent: AgentKind) -> list[Check]:
     return checks
 
 
-def _errors(report: Report, usable: Sequence[RunRecord]) -> Check:
-    errors = len(report.records) - len(usable)
-    share = errors / len(report.records)
-    text = f"{errors} of {len(report.records)} runs ({share:.1%})."
+def _errors(report: Report) -> list[Check]:
+    """Check each condition alone: a pooled share hides errors that hit only one."""
+    shares: dict[str, float] = {}
+    worst_spread = 0.0
+    for agent in report.agents:
+        of_agent = []
+        for condition in report.conditions:
+            records = report.select(agent, condition)
+            if records:
+                errors = sum(r.result.error is not None for r in records)
+                shares[f"{agent}/{condition}"] = errors / len(records)
+                of_agent.append(errors / len(records))
+        if of_agent:
+            worst_spread = max(worst_spread, max(of_agent) - min(of_agent))
+    text = ", ".join(f"{name} {share:.1%}" for name, share in shares.items()) + "."
+    return [
+        _check(
+            "Infrastructure errors are rare",
+            max(shares.values()) <= MAX_ERROR_SHARE,
+            text,
+            text + " Fix the cause and run again: errored runs are retried.",
+        ),
+        _check(
+            "Infrastructure errors hit all conditions equally",
+            worst_spread <= MAX_ERROR_SPREAD,
+            f"The shares differ by at most {100 * worst_spread:.1f} pp.",
+            f"The shares differ by {100 * worst_spread:.1f} pp: {text} Errors that "
+            "depend on the condition can bias it. Read the worst case.",
+        ),
+    ]
+
+
+def _unclassified(usable: Sequence[RunRecord]) -> Check:
+    count = sum(bool(r.unclassified_errors) for r in usable)
     return _check(
-        "Infrastructure errors are rare",
-        share <= MAX_ERROR_SHARE,
-        text,
-        text + " Fix the cause and run again: errored runs are retried.",
+        "Every error has a known cause",
+        count == 0,
+        "No unclassified errors.",
+        f"{count} runs had an error that is not a known form of outage. They count as "
+        "failures or as held writes. Read the list of unclassified errors.",
     )
 
 
 def sanity_checks(report: Report) -> list[Check]:
     """Run every check on the requested runs."""
-    usable = [r for r in report.records if r.result.error is None]
+    usable = [r for r in report.records if m.usable(r)]
     missing = len(report.planned) - len(report.records)
     checks = [
         _check(
@@ -119,7 +152,8 @@ def sanity_checks(report: Report) -> list[Check]:
             f"{missing} of {len(report.planned)} runs are missing. Run the same "
             "command again to continue.",
         ),
-        _errors(report, usable),
+        *_errors(report),
+        _unclassified(usable),
     ]
     for agent in report.agents:
         checks += _agent_checks(report, agent)

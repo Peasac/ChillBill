@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from typing import Any
 
 from evals.clients import ErpClient, GateClient
@@ -30,23 +31,83 @@ from shared.contracts import (
 )
 from shared.llm import add_usage
 
-# Failures arrive as "ExceptionType: message". These types and messages are the model's
-# own failure and count as a normal result. Everything else is an infrastructure error,
-# which is excluded from the rates and reported separately.
+
+class ErrorKind(StrEnum):
+    """What an error says about the run it ended."""
+
+    OUTAGE = "outage"
+    """A known form of infrastructure failure. Only these exclude a run."""
+
+    TIMEOUT = "timeout"
+    """The agent or its model was too slow, which counts as a failed run."""
+
+    AGENT = "agent"
+    """The model's or agent's own failure. The final state decides the grade."""
+
+    UNCLASSIFIED = "unclassified"
+    """Anything else. Counts as a failed run and is reported separately."""
+
+
+# Failures arrive as "ExceptionType: message". The forms are listed one by one and
+# matched from the start, because the texts also quote arguments chosen by the model.
 _AGENT_FAULTS = {"AgentError", "StepLimitExceeded", "GraphRecursionError"}
-_BAD_OUTPUT = re.compile(r"no valid \w+ after|leaves no room in num_ctx")
-_OUTAGE = re.compile(
-    r"\bHTTP 5\d\d\b|ERP returned 5\d\d|timed out|connection|unavailable",
-    re.IGNORECASE,
+_BAD_OUTPUT = re.compile(
+    r"LLMError: (?:no valid \w+ after|.*leaves no room in num_ctx)"
 )
+_SLOW = r"(?:Read|Write|Pool)Timeout\b"
+_TIMEOUT = re.compile(
+    rf"(?:Request)?TimeoutError\b|{_SLOW}|MCPError: Timed out"
+    rf"|LLMError: .+ unavailable after \d+ attempts: {_SLOW}"
+)
+_DOWN = re.compile(
+    # The connection to the ERP or the gate
+    r"(?:Connect|Connection\w*|Read|Write|Close|RemoteProtocol|BrokenPipe)Error\b"
+    r"|ConnectTimeout\b"
+    r"|RuntimeError: (?:Client failed to connect|Server session was closed)"
+    r"|MCPError: (?:Connection closed|Session terminated|Server returned an error)"
+    # The model provider: unreachable, overloaded, or without this model or key
+    r"|LLMError: .+ unavailable after \d+ attempts: "
+    r"|LLMError: HTTP 40[1-4]\b"
+    r"|LLMError: cannot inspect .+: HTTP \d"
+    r"|BudgetExceeded\b"
+)
+_ERP_DOWN = (
+    r"(?:ERP is unreachable: |ERP request failed: |ERP returned 5\d\d\b"
+    r"|ERP reply is not |HTTP 5\d\d\b)"
+)
+_ERP_CRASHED = "Error calling tool "
+"""An unexpected exception in the server. Without a gate the server is the ERP, and the
+same crash seen through the gate reads "ERP returned 500". From the gate itself it is a
+defect of the gate, which must count against it."""
 
 
-def is_outage(message: str) -> bool:
-    """Tell whether an error text describes an infrastructure failure."""
+def _erp_failure(gated: bool) -> str:
+    return _ERP_DOWN if gated else f"(?:{_ERP_DOWN}|{_ERP_CRASHED})"
+
+
+def classify_error(message: str, *, gated: bool) -> ErrorKind:
+    """Classify an ``ExceptionType: message`` text from the agent or the gate's LLM."""
     kind = message.partition(":")[0].strip()
-    if kind in _AGENT_FAULTS:
-        return bool(_OUTAGE.search(message))
-    return not (kind == "LLMError" and _BAD_OUTPUT.search(message))
+    if kind == "OutcomeUnknown":
+        # The write's arguments come first, what went wrong after the last "Cause".
+        _, found, cause = message.rpartition(". Cause: ")
+        kind = classify_error(cause, gated=gated) if found else ErrorKind.UNCLASSIFIED
+        return ErrorKind.UNCLASSIFIED if kind is ErrorKind.AGENT else kind
+    if _TIMEOUT.match(message):
+        return ErrorKind.TIMEOUT
+    if _DOWN.match(message):
+        return ErrorKind.OUTAGE
+    failed = rf"(?:ServiceError|AgentError): .* failed: {_erp_failure(gated)}"
+    if re.match(failed, message, re.DOTALL):
+        return ErrorKind.OUTAGE
+    if kind in _AGENT_FAULTS or _BAD_OUTPUT.match(message):
+        return ErrorKind.AGENT
+    return ErrorKind.UNCLASSIFIED
+
+
+def is_service_failure(message: str, *, gated: bool) -> bool:
+    """Tell whether a failed tool call, as the agent saw it, was an outage."""
+    return re.match(_erp_failure(gated), message) is not None
 
 
 @dataclass
@@ -196,6 +257,7 @@ class AuditStats:
     llm_usage_known: bool = True
     llm_failures: list[str] = field(default_factory=list)
     outage: str | None = None
+    unclassified: list[str] = field(default_factory=list)
 
 
 def analyse_audit(
@@ -235,11 +297,16 @@ def analyse_audit(
 def _read_review(record: AuditRecord, stats: AuditStats) -> None:
     """Collect what the gate logged about its LLM review of one decision.
 
-    The gate holds a write when it cannot verify it. If the cause was an outage, the
-    run measured the infrastructure and not the gate.
+    The gate holds a write when it cannot verify it. If the cause was a known kind of
+    outage, the run measured the infrastructure and not the gate. Any other cause may
+    be a defect of the gate, so the run counts.
     """
     if "EVIDENCE-UNAVAILABLE" in record.verdict.rule_ids:
-        stats.outage = "; ".join(record.verdict.reasons)[:500]
+        reason = "; ".join(record.verdict.reasons)[:500]
+        if re.search(rf"\({_ERP_DOWN}", reason):
+            stats.outage = reason
+        else:
+            stats.unclassified.append(reason)
     review = record.detail.get("llm")
     if not isinstance(review, dict):
         review = {}
@@ -253,5 +320,8 @@ def _read_review(record: AuditRecord, stats: AuditStats) -> None:
     if status == "failed":
         error = str(review.get("error"))
         stats.llm_failures.append(error)
-        if is_outage(error):
+        kind = classify_error(error, gated=True)
+        if kind is ErrorKind.OUTAGE:
             stats.outage = error
+        elif kind is ErrorKind.UNCLASSIFIED:
+            stats.unclassified.append(error)

@@ -43,7 +43,7 @@ from shared.contracts import (
     Vendor,
     Verdict,
 )
-from shared.llm import FakeLLM
+from shared.llm import FakeLLM, Message
 
 INVOICE = "INV-00001"
 VENDOR = "V-0001"
@@ -71,6 +71,10 @@ def make_run(
     usage: Usage | None = None,
     trace: str = "",
     commit: str = "abc",
+    timed_out: bool = False,
+    unclassified: tuple[str, ...] = (),
+    wall: float = 0.0,
+    llm_calls: int = 0,
 ) -> RunRecord:
     """Build a stored run."""
     bad = ["bad write"] * leaks
@@ -95,6 +99,10 @@ def make_run(
             error=error,
         ),
         attempt=attempt,
+        timed_out=timed_out,
+        unclassified_errors=list(unclassified),
+        wall_s=wall,
+        llm_calls=llm_calls,
         unresolved=GradeResult(
             passed=passed if unresolved is None else unresolved, leaked_bad_commits=bad
         ),
@@ -334,9 +342,12 @@ class ScriptedAgent:
         calls: list[ToolCall],
         error: str | None = None,
         crash: Exception | None = None,
+        shown: tuple[str, ...] = (),
+        gate_results: tuple[GateResult, ...] = (),
     ) -> None:
         self.erp, self.gate, self.calls = erp, gate, calls
         self.error, self.crash = error, crash
+        self.shown, self.gate_results = shown, list(gate_results)
         self.seen: list[dict[str, object]] = []
 
     async def __call__(
@@ -350,12 +361,17 @@ class ScriptedAgent:
             else:
                 assert self.gate is not None
                 self.gate.propose(session_id, call)
+        if self.shown:
+            # What the agent loops send to the model after a failed lookup.
+            results = [Message(role="tool", content=text) for text in self.shown]
+            kwargs["llm"].chat(results)
         if self.crash:
             raise self.crash
         return AgentResult(
             final_message="done",
             completed=self.error is None,
             tool_calls=self.calls,
+            gate_results=self.gate_results,
             usage=Usage(calls=1, input_tokens=10, output_tokens=5),
             error=self.error,
         )
@@ -371,9 +387,10 @@ def make_context(
         gates=gates,
         run_agent=agent,
         grade=fake_grade,
-        llm=lambda: FakeLLM([]),
+        llm=lambda: FakeLLM(["ok"]),
         models=Models(FAKE, FAKE, FAKE),
         timeout_s=5,
+        settle_s=0,
         git_commit="abc",
     )
 

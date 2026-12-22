@@ -19,6 +19,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from shared.contracts import AgentKind, Condition, ModelInfo
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -116,6 +118,8 @@ class EvalConfig:
     max_consecutive_errors: int = 5
     retry_errors: bool = True
     bootstrap: int = 2000
+    max_minutes: float = 0.0
+    """Stop after the task repetition in which this time has passed. 0 is off."""
     database_url: str | None = None
     service_database_url: str | None = None
     erp_url: str | None = None
@@ -148,6 +152,7 @@ class EvalConfig:
             max_consecutive_errors=_number(env, "EVAL_MAX_CONSECUTIVE_ERRORS", 5, 1),
             retry_errors=(env.get("EVAL_RETRY_ERRORS") or "1") != "0",
             bootstrap=_number(env, "EVAL_BOOTSTRAP", 2000, 100),
+            max_minutes=_number(env, "EVAL_MAX_MINUTES", 0.0, 0),
             database_url=env.get("EVAL_DATABASE_URL") or None,
             service_database_url=env.get("EVAL_SERVICE_DATABASE_URL") or None,
             erp_url=erp_url.rstrip("/") if erp_url else None,
@@ -221,11 +226,39 @@ class Models:
         return None
 
 
+def _default_settings() -> dict[str, str]:
+    """Return the values that apply when a variable is not set.
+
+    Recording them makes the setup readable, and setting a variable to its default does
+    not start a new experiment.
+    """
+    from gate.evidence import DEFAULT_MAX_CHARS
+    from gate.verifier import DEFAULT_TRUNCATE_TOKENS
+
+    return {
+        "EVIDENCE_MAX_CHARS": str(DEFAULT_MAX_CHARS),
+        "GATE_LLM_SEED": "0",
+        "LLM_TRUNCATE_TOKENS": str(DEFAULT_TRUNCATE_TOKENS),
+        # As in shared/llm.py. ``LLM_TEMPERATURE`` is what the gate's models use.
+        "LLM_TEMPERATURE": "0",
+        "LLM_THINK": "0",
+        "LLM_TIMEOUT_S": "180",
+        "OLLAMA_NUM_CTX": "16384",
+    }
+
+
+def _gate_policy() -> dict[str, Any]:
+    """Return how the gate routes payments and LLM objections, in every condition."""
+    text = (ROOT / "gate" / "policy.yaml").read_text(encoding="utf-8")
+    policy = yaml.safe_load(text)
+    return {name: policy.get(name) or {} for name in ("irreversible", "llm")}
+
+
 def experiment_identity(
     config: EvalConfig, models: Models, env: Mapping[str, str], code: str
 ) -> dict[str, Any]:
     """Return everything that must match for two runs to be comparable."""
-    settings = {
+    settings = _default_settings() | {
         name: value
         for name, value in sorted(env.items())
         if name.startswith(_IDENTITY_PREFIXES)
@@ -234,8 +267,6 @@ def experiment_identity(
         # Set per condition by the runner, or recorded separately below.
         and name not in {"GATE_MODE", "AGENT_MODEL", "VERIFIER_MODEL", "JUDGE_MODEL"}
     }
-    # ``LLM_TEMPERATURE`` stays in the settings: it is what the gate's models use.
-    settings.setdefault("LLM_TEMPERATURE", "0")
 
     def dump(info: ModelInfo | None) -> dict[str, Any] | None:
         return info.model_dump() if info else None
@@ -256,7 +287,8 @@ def experiment_identity(
             (["erp_mock"] if config.erp_url else [])
             + [f"gate:{condition}" for condition, _ in config.gate_urls]
         ),
-        "settings": settings,
+        "settings": dict(sorted(settings.items())),
+        "gate_policy": _gate_policy(),
     }
 
 

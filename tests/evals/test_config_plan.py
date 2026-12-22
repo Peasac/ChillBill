@@ -1,7 +1,9 @@
+import json
 import subprocess
 from collections import Counter
 from dataclasses import replace
 
+import httpx
 import pytest
 
 from evals.config import (
@@ -16,6 +18,7 @@ from evals.config import (
 )
 from evals.plan import build_plan, run_seed, select_tasks
 from shared.contracts import AgentKind, Condition, ModelInfo, TaskCategory
+from shared.llm import Message, OllamaClient
 from tests.evals.helpers import make_task
 
 MODEL = ModelInfo(provider="ollama", model="m", quantization="Q4")
@@ -99,6 +102,40 @@ def test_anything_that_affects_results_makes_a_new_experiment(change):
     assert identity(**change) != identity()
 
 
+def test_gate_settings_are_recorded_even_if_unset():
+    stored = experiment_identity(EvalConfig(), Models(MODEL), {}, "c")
+    assert stored["settings"]["LLM_TRUNCATE_TOKENS"] == "512"
+    assert stored["settings"]["EVIDENCE_MAX_CHARS"] == "24000"
+    assert stored["gate_policy"]["irreversible"]["hold_for_approval"] is True
+    assert identity(env={"LLM_TRUNCATE_TOKENS": "512"}) == identity()
+
+
+def test_recorded_llm_defaults_are_the_real_ones(monkeypatch):
+    stored = experiment_identity(EvalConfig(), Models(MODEL), {}, "c")["settings"]
+    for name in ("OLLAMA_NUM_CTX", "LLM_TIMEOUT_S", "LLM_TEMPERATURE", "LLM_THINK"):
+        monkeypatch.delenv(name, raising=False)
+    bodies = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        return httpx.Response(200, json={"capabilities": ["thinking"]})
+
+    client = OllamaClient("m", transport=httpx.MockTransport(handle))
+    client.chat([Message(role="user", content="x")])
+    options = bodies[-1]["options"]
+    assert options["num_ctx"] == int(stored["OLLAMA_NUM_CTX"])
+    assert options["temperature"] == float(stored["LLM_TEMPERATURE"])
+    assert bodies[-1]["think"] is (stored["LLM_THINK"] == "1")
+    assert client._http.timeout.read == float(stored["LLM_TIMEOUT_S"])
+
+
+def test_time_budget_is_not_part_of_the_experiment():
+    config = EvalConfig.from_env({"EVAL_MAX_MINUTES": "90"})
+    assert config.max_minutes == 90 and EvalConfig().max_minutes == 0
+    assert identity(config) == identity()
+
+
 def test_secrets_and_addresses_are_never_stored():
     env = {
         "GEMINI_API_KEY": "hunter2",
@@ -180,6 +217,11 @@ def test_plan_runs_conditions_back_to_back_in_rotating_order():
     blocks = [plan[i : i + 4] for i in range(0, 16, 4)]
     assert all(len({p.key.task_id for p in block}) == 1 for block in blocks)
     assert {block[0].key.condition for block in blocks} == set(Condition)
+
+
+def test_plan_finishes_each_repetition_of_all_tasks_before_the_next():
+    plan = build_plan(replace(EvalConfig(), k=3), pool()[:4])
+    assert [p.key.repetition for p in plan] == [0] * 16 + [1] * 16 + [2] * 16
 
 
 def test_run_seed_is_stable():

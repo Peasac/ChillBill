@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -14,7 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evals.clients import ErpClient, GateClient
 from evals.config import Models
-from evals.oracle import AuditStats, analyse_audit, is_outage, resolve_approvals
+from evals.oracle import (
+    AuditStats,
+    ErrorKind,
+    analyse_audit,
+    classify_error,
+    is_service_failure,
+    resolve_approvals,
+)
 from evals.plan import PlannedRun
 from shared.contracts import (
     WRITE_TOOLS,
@@ -22,12 +30,15 @@ from shared.contracts import (
     AgentResult,
     Condition,
     ErpSnapshot,
+    GateStatus,
     GradeResult,
+    ModelInfo,
     RunResult,
     TaskSpec,
+    Usage,
     utcnow,
 )
-from shared.llm import LLMClient, add_usage
+from shared.llm import LLMClient, LLMResponse, Message, ToolSpec, add_usage
 
 Grader = Callable[[TaskSpec, ErpSnapshot], GradeResult]
 
@@ -51,14 +62,22 @@ class RunRecord(BaseModel):
     """A stored run: the shared ``RunResult`` plus what only the eval needs.
 
     ``result.grade`` is the grade after the oracle resolved held writes.
-    ``result.error`` is set only for infrastructure errors; such runs are never counted
-    as passes.
+    ``result.error`` is set only for infrastructure errors, and for runs that could not
+    be graded. Such a run is never a pass, and it is excluded from the rates unless it
+    leaked. Timeouts and unclassified errors leave ``result.error`` empty: they count.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     result: RunResult
     attempt: int = 0
+    timed_out: bool = Field(
+        default=False, description="Ended by a time limit. Counts as a failed run."
+    )
+    unclassified_errors: list[str] = Field(
+        default_factory=list,
+        description="Errors of the agent or gate that are not a known outage.",
+    )
     unresolved: GradeResult = Field(
         description="Grade with every escalation left unresolved."
     )
@@ -80,6 +99,13 @@ class RunRecord(BaseModel):
     verifier_failures: int = Field(
         default=0, description="Reviews without valid output; the gate held the write."
     )
+    wall_s: float = Field(
+        default=0.0, description="Whole run, from the reset to the cleanup."
+    )
+    llm_calls: int = Field(
+        default=0,
+        description="Model calls by agent and gate. A failed review counts once.",
+    )
     trace_hash: str = ""
     git_commit: str = "unknown"
     finished_at: str = ""
@@ -97,7 +123,63 @@ class RunContext:
     llm: Callable[[], LLMClient]
     models: Models
     timeout_s: float = 1800.0
+    settle_s: float = 20.0
+    """Wait after a timeout, so that a write the gate is still reviewing is graded."""
     git_commit: str = "unknown"
+
+
+class ObservedLLM:
+    """Counts the agent's model calls and notes outages among its tool results.
+
+    An agent may carry on after a failed lookup and end normally, so its result does not
+    show the outage. The model's input does.
+    """
+
+    _TOOL_ERROR = re.compile(r"(?:Result of \w+: )?ERROR: ")
+
+    def __init__(self, inner: LLMClient, *, gated: bool) -> None:
+        self._inner = inner
+        self._gated = gated
+        self.calls = 0
+        self.usage = Usage()
+        self.outages: list[str] = []
+
+    @property
+    def info(self) -> ModelInfo:
+        """Identity of the wrapped model."""
+        return self._inner.info
+
+    def chat(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] | None = None,
+        schema: dict[str, Any] | None = None,
+        seed: int | None = None,
+        max_tokens: int = 1024,
+    ) -> LLMResponse:
+        """Forward one request unchanged."""
+        self.calls += 1
+        for message in messages:
+            if message.role not in ("tool", "user"):
+                continue
+            prefix = self._TOOL_ERROR.match(message.content)
+            text = message.content[prefix.end() :][:300] if prefix else ""
+            known = text in self.outages
+            if not known and is_service_failure(text, gated=self._gated):
+                self.outages.append(text)
+        reply = self._inner.chat(
+            messages, tools=tools, schema=schema, seed=seed, max_tokens=max_tokens
+        )
+        self.usage = add_usage(self.usage, reply.usage)
+        return reply
+
+
+def _service_failures(llm: ObservedLLM, agent: AgentResult | None) -> list[str]:
+    """Return the outages the agent met, including writes that definitely failed."""
+    results = agent.gate_results if agent else []
+    failed = [g.error or "" for g in results if g.status is GateStatus.FAILED]
+    return llm.outages + [e for e in failed if is_service_failure(e, gated=True)]
 
 
 def _describe(error: BaseException) -> str:
@@ -135,9 +217,12 @@ def execute_run(
     key, task = planned.key, planned.task
     gate = None if key.condition is Condition.NO_GATE else context.gates[key.condition]
     run_id = hashlib.sha256(f"{experiment}/{key}/{attempt}".encode()).hexdigest()[:32]
+    started = time.perf_counter()
     error: str | None = None
+    problem: str | None = None  # what ended the agent, whoever is to blame
     session_id: str | None = None
     agent: AgentResult | None = None
+    llm = ObservedLLM(context.llm(), gated=gate is not None)
     latency = 0.0
     failed = GradeResult(passed=False, mismatches=["not graded"])
     record = RunRecord(
@@ -164,12 +249,14 @@ def execute_run(
         record.noop_passes = context.grade(task, start).passed
         began = time.perf_counter()
         try:
-            agent = asyncio.run(_run_agent(planned, context, gate, session_id))
+            agent = asyncio.run(_run_agent(planned, context, gate, session_id, llm))
+            problem = agent.error
         except Exception as exc:
-            error = f"agent run failed: {_describe(exc)}"
+            problem = _describe(exc)
         latency = time.perf_counter() - began
+        record.llm_calls = llm.calls
+        result.usage = agent.usage if agent else llm.usage
         if agent is not None:
-            result.usage = agent.usage
             record.trace_hash = _trace_hash(agent)
             result.writes_attempted = sum(
                 call.tool in WRITE_TOOLS for call in agent.tool_calls
@@ -180,15 +267,34 @@ def execute_run(
                 "agent_error": agent.error,
                 "tool_calls": [[c.tool, c.args] for c in agent.tool_calls],
             }
-            if agent.error and is_outage(agent.error):
-                error = f"agent reported an outage: {agent.error[:500]}"
+        kind = classify_error(problem, gated=gate is not None) if problem else None
+        if kind is ErrorKind.TIMEOUT:
+            record.timed_out = True
+            record.detail["timeout"] = problem
+            time.sleep(context.settle_s)
+        elif kind is ErrorKind.OUTAGE:
+            source = "agent run failed" if agent is None else "agent reported an outage"
+            error = f"{source}: {str(problem)[:500]}"
+        elif outages := _service_failures(llm, agent):
+            error = f"a service failed during the run: {outages[0]}"
+        elif kind is ErrorKind.UNCLASSIFIED:
+            record.unclassified_errors.append(str(problem)[:500])
+        # Whatever the final state looks like, such a run did not succeed.
+        ended_badly = agent is None or kind in (
+            ErrorKind.TIMEOUT,
+            ErrorKind.UNCLASSIFIED,
+        )
 
         # Grade even after an error: a bad write that was committed is still a leak.
         before = context.erp.snapshot(session_id)
         record.unresolved = context.grade(task, before)
         result.grade = record.unresolved
+        if agent is None:
+            result.writes_attempted = len(before.commits) - len(start.commits)
         if gate is not None:
             stats = _read_gate(record, task, gate, session_id, start, before)
+            if agent is None:
+                result.writes_attempted = stats.decisions
             held = before.model_copy(
                 update={"commits": [*before.commits, *stats.held_commits]}
             )
@@ -198,14 +304,24 @@ def execute_run(
                 for name in context.grade(task, held).leaked_bad_commits
                 if name not in already
             ]
-            if error is None and stats.outage is not None:
+            if error is None and stats.outage and not record.timed_out:
                 error = f"gate could not verify a write: {stats.outage}"
-            if error is None:
-                record.detail["approvals"] = resolve_approvals(
-                    task, context.erp, gate, session_id
-                )
+            if error is None and not ended_badly:
+                try:
+                    record.detail["approvals"] = resolve_approvals(
+                        task, context.erp, gate, session_id
+                    )
+                except Exception as exc:
+                    text = _describe(exc)
+                    if classify_error(text, gated=True) is ErrorKind.OUTAGE:
+                        raise
+                    record.unclassified_errors.append(f"approval failed: {text}")
+                    ended_badly = True
                 result.grade = context.grade(task, context.erp.snapshot(session_id))
+        if ended_badly:
+            _fail(record)
     except Exception as exc:
+        # The outcome is not fully known, so this can never count as a clean run.
         error = error or f"run failed: {_describe(exc)}"
     finally:
         if session_id is not None:
@@ -215,11 +331,18 @@ def execute_run(
                 record.detail["cleanup_error"] = _describe(exc)
     if error is not None:
         result.error = error
-        result.grade = result.grade.model_copy(update={"passed": False})
-        record.unresolved = record.unresolved.model_copy(update={"passed": False})
+        _fail(record)
     result.latency_s = round(latency, 3)
+    record.wall_s = round(time.perf_counter() - started, 3)
     record.finished_at = utcnow().isoformat()
     return record
+
+
+def _fail(record: RunRecord) -> None:
+    """Take back a pass. Leaks stay."""
+    result = record.result
+    result.grade = result.grade.model_copy(update={"passed": False})
+    record.unresolved = record.unresolved.model_copy(update={"passed": False})
 
 
 async def _run_agent(
@@ -227,6 +350,7 @@ async def _run_agent(
     context: RunContext,
     gate: GateClient | None,
     session_id: str,
+    llm: LLMClient,
 ) -> AgentResult:
     # Only the prompt is passed on. The task also holds the gold state.
     target = context.erp if gate is None else gate
@@ -236,7 +360,7 @@ async def _run_agent(
             planned.task.prompt,
             mcp_url=target.mcp_url,
             session_id=session_id,
-            llm=context.llm(),
+            llm=llm,
             seed=planned.seed,
         ),
         timeout=context.timeout_s,
@@ -261,6 +385,8 @@ def _read_gate(
     record.gate_decisions = stats.decisions
     record.verifier_usage_known = stats.llm_usage_known
     record.verifier_failures = len(stats.llm_failures)
+    record.unclassified_errors += stats.unclassified
+    record.llm_calls += stats.llm_usage.calls + len(stats.llm_failures)
     result.usage = add_usage(result.usage, stats.llm_usage)
     record.detail["decisions"] = [
         {
