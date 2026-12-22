@@ -442,6 +442,7 @@ dev = [
 ]
 evals = [
     { name = "matplotlib" },
+    { name = "numpy" },
 ]
 
 [package.metadata]
@@ -467,7 +468,10 @@ dev = [
     { name = "ruff", specifier = ">=0.8" },
     { name = "types-pyyaml" },
 ]
-evals = [{ name = "matplotlib", specifier = ">=3.9" }]
+evals = [
+    { name = "matplotlib", specifier = ">=3.9" },
+    { name = "numpy", specifier = ">=1.26" },
+]
 
 [[package]]
 name = "click"

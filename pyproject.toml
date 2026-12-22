@@ -17,7 +17,7 @@ dependencies = [
 
 [dependency-groups]
 agents = ["langgraph>=0.3"]
-evals = ["matplotlib>=3.9"]
+evals = ["matplotlib>=3.9", "numpy>=1.26"]
 dev = [
   "mypy>=1.13",
   "pytest>=8.3",
@@ -38,6 +38,9 @@ extend-exclude = ["ui"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["shared", "erp_mock", "tasks", "agents", "gate", "evals", "tests"]
 
 [tool.mypy]
 strict = true

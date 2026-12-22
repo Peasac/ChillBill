@@ -13,3 +13,13 @@
 - [ ] Phase 4: `make eval-small`
 - [ ] Phase 4b: deployment prep, then stop for the human
 - [ ] Phase 5: docs and final report
+
+## Resume notes (2026-12-23 00:45 IST)
+
+- Account usage limit reached; it resets 2026-12-24 09:30 IST. Agents may stop until then.
+- `tasks`, `ui`, `gate` and `evals` exist in the working tree but are **not committed**, because
+  they are not verified yet.
+- CI `test` is red only because `tests/agents` imports `evals`, which is not committed yet.
+- Next: collect the gate and evals verifier reports and the tasks and ui fixer reports, re-verify
+  with fresh agents, commit each module, then Phase 3 (start Docker Desktop first).
+- Gate fix list so far: write `GateStatus.ALLOWED` on DECISION records; reject record ID `.`.

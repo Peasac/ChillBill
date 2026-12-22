@@ -101,7 +101,14 @@ Reads are forwarded and return the ERP payload unchanged. Every write returns a
 `X-Gate-Mode` overrides it per request only when `ALLOW_MODE_OVERRIDE=1`.
 If the ERP lookup or LLM verifier fails, the gate escalates. It never fails open.
 
+Audit fields other modules read: `detail["llm"]`, `detail["usage"]` and the rule ID
+`EVIDENCE-UNAVAILABLE`. An allowed write is logged as a DECISION record with status
+`ALLOWED`, then an EXECUTION record with the outcome.
+
 ## Agents
+
+`AgentResult.error` has the form `ExceptionType: message`. A failed lookup gives
+`ServiceError: ...`; a write whose outcome is unknown gives `OutcomeUnknown: ...`.
 
 `run_agent(kind: AgentKind, prompt, *, mcp_url, session_id, llm, seed) -> AgentResult`
 (async, in `agents/__init__.py`). The same agent works against `erp_mock` or `gate`.
