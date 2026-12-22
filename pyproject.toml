@@ -1,0 +1,61 @@
+[project]
+name = "chillbill"
+version = "0.1.0"
+description = "Pre-commit verification gateway for AI agents that write to accounts-payable systems"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "fastmcp>=2.10",
+  "httpx>=0.27",
+  "langgraph>=0.3",
+  "matplotlib>=3.9",
+  "psycopg[binary]>=3.2",
+  "pydantic>=2.9",
+  "pyyaml>=6.0",
+  "reportlab>=4.2",
+  "sqlalchemy>=2.0",
+  "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = [
+  "mypy>=1.13",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-xdist>=3.6",
+  "ruff>=0.8",
+  "types-pyyaml",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+extend-exclude = ["ui"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+exclude = ["^ui/", "^tests/"]
+
+[[tool.mypy.overrides]]
+module = ["reportlab.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib -ra"
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "docker: needs the docker compose stack running",
+  "llm: calls a real model",
+]

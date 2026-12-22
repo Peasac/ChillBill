@@ -1,0 +1,10 @@
+# Progress
+
+- [x] Phase 0: foundation and contracts (2026-12-23)
+- [x] Phase 0b: models chosen, see `docs/DECISIONS.md` (2026-12-23)
+- [ ] Phase 1: workers (`erp_mock`, `tasks`, `agents`, `gate`, `ui`, `evals`)
+- [ ] Phase 2: independent verification per module
+- [ ] Phase 3: integration and e2e
+- [ ] Phase 4: `make eval-small`
+- [ ] Phase 4b: deployment prep, then stop for the human
+- [ ] Phase 5: docs and final report
