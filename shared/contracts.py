@@ -288,8 +288,14 @@ class Verdict(Contract):
 
 
 class GateStatus(StrEnum):
-    """What the gateway did with a write."""
+    """What the gateway did with a write.
 
+    ``ALLOWED`` appears only in the audit log, on the DECISION record written before an
+    allowed call is forwarded. The EXECUTION record that follows holds the outcome.
+    Agents never receive it.
+    """
+
+    ALLOWED = "ALLOWED"
     EXECUTED = "EXECUTED"
     BLOCKED = "BLOCKED"
     PENDING_APPROVAL = "PENDING_APPROVAL"
