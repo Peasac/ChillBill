@@ -332,8 +332,8 @@ def execute_run(
     if error is not None:
         result.error = error
         _fail(record)
-    result.latency_s = round(latency, 3)
-    record.wall_s = round(time.perf_counter() - started, 3)
+    result.latency_s = round(latency, 6)
+    record.wall_s = round(time.perf_counter() - started, 6)
     record.finished_at = utcnow().isoformat()
     return record
 
