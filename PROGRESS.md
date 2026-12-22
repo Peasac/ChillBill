@@ -6,10 +6,10 @@
 - [ ] Phase 2: independent verification per module
   - [x] `erp_mock`: PASS, round 0 (2026-12-23)
   - [x] `agents`: PASS after fix round 1 (2026-12-23)
-  - [ ] `tasks`: FAIL (2 major), fix round 1 running
+  - [ ] `tasks`: fix round 1 done, re-verification running
   - [ ] `ui`: FAIL (1 major), fix round 1 running
   - [ ] `gate`: FAIL (8 major), fix round 1 running
-  - [ ] `evals`: built, verification running
+  - [ ] `evals`: FAIL (3 major), fix round 1 running
 - [ ] Phase 3: integration and e2e
 - [ ] Phase 4: `make eval-small`
 - [ ] Phase 4b: deployment prep, then stop for the human
@@ -17,10 +17,9 @@
 
 ## Resume notes (2026-12-23 00:45 IST)
 
-- Account usage limit reached; it resets 2026-12-24 09:30 IST. Agents may stop until then.
+- Agents stopped once on a usage limit and were resumed; usage was 1% weekly at 01:00 IST.
 - `tasks`, `ui`, `gate` and `evals` exist in the working tree but are **not committed**, because
   they are not verified yet.
 - CI `test` is red only because `tests/agents` imports `evals`, which is not committed yet.
-- Next: collect the gate and evals verifier reports and the tasks and ui fixer reports, re-verify
-  with fresh agents, commit each module, then Phase 3 (start Docker Desktop first).
-- Gate fix list so far: write `GateStatus.ALLOWED` on DECISION records; reject record ID `.`.
+- Next: re-verify each fixed module with a fresh agent, commit it, then Phase 3 (start Docker
+  Desktop first).
