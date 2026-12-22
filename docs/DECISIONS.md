@@ -30,3 +30,4 @@
 | 26 | 2026-12-23 | A visitor can approve only in their own sandbox; every other session needs the password | The public can try approvals without reaching real ones. |
 | 27 | 2026-12-23 | Langfuse/MLflow tracing is not built | It needs a new dependency. JSON logs and the audit log cover the demo; listed as open. |
 | 28 | 2026-12-23 | During the full eval the Ollama model is unloaded when free RAM drops below 0.9 GB | Its runner grew to 13.8 GB and left 0.2 GB free. Reloading takes seconds and can hit any condition, so single latencies may include it. |
+| 29 | 2026-12-23 | `erp_mock` and `gate` listen on 127.0.0.1 unless `HOST` is set; the images set 0.0.0.0 | Neither has a login by default. |

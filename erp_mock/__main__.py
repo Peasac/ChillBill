@@ -33,7 +33,7 @@ def main() -> None:
         return
     uvicorn.run(
         app,
-        host=os.environ.get("HOST", "0.0.0.0"),
+        host=os.environ.get("HOST") or "127.0.0.1",
         port=int(os.environ.get("PORT", "8001")),
         # Longer than clients reuse an idle connection. With uvicorn's 5 s a client can
         # pick one that is just being closed and lose the request.

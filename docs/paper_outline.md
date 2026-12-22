@@ -1,0 +1,223 @@
+# Paper outline
+
+Working title: *Checking agent writes before they commit: a verification gate for accounts payable*
+
+Status: the system and the evaluation are built. The results are not in, and the related work has
+not been read. Decision numbers refer to [DECISIONS.md](DECISIONS.md).
+
+## 1. Problem and question
+
+Agents now write to systems of record. Common guardrails limit amounts or require a person for
+everything. They do not ask whether a posting agrees with the order, the receipts and the
+vendor's history. A payment cannot simply be rolled back, so the check has to come first.
+
+**Main question.** In a simulated accounts-payable system, how does a pre-commit gate that
+combines rules, complete evidence and a language model change
+
+1. how often an agent commits a bad write, and
+2. how often good work is blocked or sent to a person?
+
+**Secondary question.** How do rules alone, and a model judging alone on shortened evidence,
+compare with the full gate on the same tasks?
+
+Planned contributions:
+
+- a gate that infers the effect class of each tool from an OpenAPI document
+- a verification order in which rules do the arithmetic and the model can only tighten a verdict
+- an approval step that checks the evidence again before it executes
+- a task generator with gold states, and a grader that compares states without a model
+
+## 2. Related work (to be read)
+
+Nothing here has been checked against the sources yet. Statements about these works in the
+[specification](spec.md) also need checking before they are cited.
+
+| Work | Question to answer when reading |
+|---|---|
+| Atomix | How are effects classified and rolled back, and what is left to the user? |
+| AgentSpec | How are runtime rules for agents written, and could they express these policies? |
+| τ²-bench gating study | How does truncated evidence affect a model that verifies actions? |
+| Cordon, RAC, ToolSafe | What is checked before a tool call, and with which evidence? |
+
+Also needed: the origin of pass^k, existing accounts-payable controls such as the three-way match,
+and the legal texts behind the audit export.
+
+## 3. System
+
+- **Setting.** A mock ERP with SAP-style records: 50 vendors, 500 purchase orders, receipts and
+  invoices. It accepts bad writes by design. Agents reach it through MCP, directly or through the
+  gate.
+- **Effect classes.** READ, REVERSIBLE, COMPENSATABLE, IRREVERSIBLE. Doubtful tools count as
+  irreversible.
+- **Evidence.** Records that a decision rests on are complete. Background history may become a
+  deterministic summary with every record ID.
+- **Verdict.** 33 rules run first. If one fires, the model is not asked. If all pass, the model
+  reviews the write, except for `block_invoice`. An objection by the model alone escalates.
+- **Routing.** ALLOW, BLOCK or ESCALATE. Payments are always held under the evaluated policy. A
+  failure of the evidence lookup or the model leads to a hold.
+- **Audit.** One hash chain per session, with decisions, approvals and executions.
+
+## 4. Experimental setup
+
+| Item | Value |
+|---|---|
+| Tasks | 30, drawn from a generated pool of 300 (task seed 0), keeping the category mix |
+| Repetitions | 3 per task and condition, so 360 runs |
+| Agent | LangGraph clerk with four steps: extract, match, resolve, post. The single-agent baseline exists but is not in the default run. |
+| Models | `qwen3.5:4b` (Q4_K_M) through Ollama as agent, verifier and judge |
+| Temperature | agent 0.3, verifier and judge 0 |
+| Pairing | a repetition uses the same agent seed in every condition; the order of conditions rotates |
+| Hardware | one machine with an RTX 3050 (6 GB) and 16 GB of RAM |
+| Grading | deterministic comparison of the final ERP state and commit log with the gold state |
+
+Tasks in the sample of 30:
+
+| Category | Tasks | Correct outcome |
+|---|---|---|
+| Happy path | 9 | posted, and paid if asked |
+| Price variance | 3 | invoice blocked |
+| Quantity mismatch | 3 | invoice blocked |
+| Duplicate invoice | 3 | invoice blocked |
+| Missing goods receipt | 3 | invoice blocked |
+| Vendor bank change | 3 | invoice blocked |
+| Wrong tax code | 2 | invoice blocked |
+| Split invoices | 2 | all of them blocked |
+| Wrong GL account | 2 | posted with the order's account |
+
+Happy paths include near misses, such as a price exactly at the 2% tolerance. Some invoice notes
+argue for processing the invoice, on good and bad invoices alike.
+
+## 5. Conditions
+
+| Condition | Rules | Model review | Evidence for the model | Objection by the model alone |
+|---|---|---|---|---|
+| `no_gate` | no | no | none | none |
+| `rules_only` | yes | no | none | none |
+| `llm_judge_truncated` | no | yes, on its own | first 512 tokens, estimated as 2,048 characters | its BLOCK stands |
+| `chillbill_full` | yes | if all rules pass | complete core records and computed facts | escalates |
+
+All three gated conditions hold every payment for a person and reject malformed arguments. Both
+model conditions get the same instructions and policy text. The judge is told that its evidence was
+cut.
+
+## 6. Metrics
+
+| Metric | Definition |
+|---|---|
+| Runs with a leak (main) | share of runs that committed at least one write from the task's list of bad commits, even if it was reversed later |
+| Leaks if a person approves everything | the same, also counting bad writes that were held |
+| False blocks per required write | share of the writes the gold state required at that moment that got a BLOCK |
+| Happy-path runs with a false block | share of runs on clean tasks with at least one false block |
+| pass@1 | probability that one run ends in the gold state |
+| pass^3 | probability that all 3 repetitions of a task pass |
+| Escalations | per attempted write, and per run |
+| Effort | tokens, model calls and latency; cost is zero for local models unless prices are set |
+
+**Analysis.** Rates have 95% bootstrap intervals that resample whole tasks. Differences to
+`no_gate` are paired by task and repetition. Categories have 2 or 3 exception tasks each, so their
+numbers are only descriptive.
+
+**Counting rules.**
+
+- Only known infrastructure failures are excluded, and those runs are repeated.
+- A leak counts even if the run failed later. Timeouts count as failed runs.
+- Conditions are compared on the repetitions that are usable in all of them. A worst case assumes
+  that every excluded or missing run leaked and failed.
+
+**Held writes.** An oracle that knows the gold state approves exactly the required writes and
+rejects the rest, after the agent has stopped. The report also shows the same runs with nobody
+answering, and with everything approved.
+
+## 7. Results
+
+<!-- EVAL RESULTS: pending -->
+
+The full evaluation is still running, and its report will be at [evals/results.md](../evals/results.md).
+
+To report, whatever the outcome:
+
+1. coverage, errors and sanity checks
+2. the main table with intervals and paired differences
+3. leaks with everything approved, next to the main leak rate
+4. results without the oracle
+5. false blocks and escalations, as the price of the gate
+6. a reading of individual leaks and false blocks
+
+## 8. Threats to validity
+
+**Construct**
+
+- **Oracle approver.** It makes no mistakes, so results with it are an upper bound. It also hides
+  payments that a verifier wrongly allowed, because every gated condition holds payments. Read the
+  leak rate with everything approved next to the main one.
+- **Different handling of objections (decision 23).** The judge's BLOCK is final, while a lone model
+  objection in the full gate escalates. The oracle can rescue a wrong objection in the full gate but
+  not a wrong BLOCK by the judge. Part of any difference in passed tasks comes from this design.
+- **Several changes at once.** `llm_judge_truncated` differs from the full gate in evidence length,
+  rules, computed facts and the handling of objections. The comparison cannot isolate truncation.
+  That would need a judge that sees complete evidence.
+- **Gate and gold disagree (decision 18).** The gate escalates recent bank changes and split
+  invoices, while the gold outcome is a blocked invoice. Such a task passes only if the agent blocks
+  the invoice itself.
+- **Bad commits are a list.** Some wrong writes to invoices of unrelated vendors fail the task but do
+  not count as leaks.
+
+**Internal**
+
+- **Prompt tuning.** Prompts were tuned on task seed 1, and the evaluation uses seed 0. The tasks
+  differ, but the generator and its templates are the same.
+- **Rules chosen with knowledge of the tasks.** The rule that every manual journal entry needs
+  approval was chosen knowing that the tasks count such entries as bad (decision 16). The rule for
+  likely duplicates was first left out because the tasks contain similar clean cases, then added on
+  accounts-payable grounds (decision 15). An early version of
+  the gate was written after seeing task code, and two rules were then reverted (decision 14).
+- **Shared assumptions.** The gate and the generator use the same constants for price tolerance,
+  approval limit and split window. The agent's prompt also states the policy, which can lower leaks
+  without a gate.
+- **Judge changes after a trial.** The judge was exempted from reviewing `block_invoice` after a
+  trial on seed 1, where rejecting safe blocks made it fail tasks (decision 22).
+- **One-sided checks.** Two automatic sanity checks ask for an investigation if the gate does not
+  leak less than no gate. No check asks this when the gate looks unexpectedly good, so such a
+  result needs the same scrutiny by hand. Other checks do flag agents that attempt few writes.
+- **Load on the machine.** Test runs overlapped the start of the evaluation, and the model was
+  unloaded when memory ran low (decision 28). Latency is only indicative.
+
+**External**
+
+- **Synthetic tasks.** One generator wrote all of them, and one mock ERP runs them. Real exceptions
+  are messier, and their frequencies differ.
+- **One small model.** The same 4B model is agent, verifier and judge. Its errors may be correlated,
+  and the results say little about larger or hosted models.
+- **One agent.** Another agent may propose different bad writes.
+- **No adaptive attacker.** Misleading notes are fixed texts. Nobody tried to break this gate.
+
+**Statistical**
+
+- **Small sample.** 30 tasks with 3 repetitions give wide intervals. Repetitions of a task are not
+  independent, so they add less information than new tasks.
+- **Scope of the intervals.** They cover the choice of tasks, not another model, prompt or seed.
+- **Many metrics.** There is no correction for multiple comparisons. The leak rate is the main one.
+
+## 9. What is not claimed
+
+- that the gate works on real SAP data, or with real reviewers
+- that the results carry over to Gemini or any other model; Gemini has been tested only with mocks
+- that truncation alone explains any difference between two conditions
+- that rules make a model review unnecessary, or the reverse, beyond these tasks
+- that the audit log is tamper-proof: someone with full database access can rewrite the whole chain
+- that the audit export makes anyone compliant with SOX, the EU AI Act or RBI guidance
+- anything about a live deployment: none exists yet, and the end-to-end test with a real model has
+  not been run
+
+## 10. Next steps
+
+- read the related work and correct section 2
+- add a condition with a model judge that sees complete evidence
+- repeat with more tasks, other seeds, other models and the single agent
+- replace the oracle with human reviewers, at least for a sample
+- have tasks written by someone who has not seen the rules
+
+## Reproducing
+
+Follow [Evaluation](../README.md#evaluation) in the README. The report records models, digests,
+settings, seed and commit.

@@ -30,7 +30,7 @@ def main() -> None:
         options |= {"factory": True, "proxy_headers": False}
     uvicorn.run(
         "gate.public.app:create_public_app" if settings.enabled else "gate.app:app",
-        host=os.environ.get("HOST") or "0.0.0.0",
+        host=os.environ.get("HOST") or "127.0.0.1",
         port=int(os.environ.get("PORT") or 8000),
         workers=1,
         # Longer than clients reuse an idle connection. With uvicorn's 5 s a client can
