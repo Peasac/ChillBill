@@ -1,0 +1,203 @@
+# Policy rules. Each rule runs one check from gate/policy.py on the listed tools.
+#
+#   decision: BLOCK    the records contradict the write, so it is wrong as proposed
+#             ESCALATE the signal is circumstantial, or policy asks for a human
+#
+# Where the thresholds come from:
+#   approval limit, price tolerance, split window
+#       company policy in shared/contracts.py; `params` can override them here.
+#   hold_days
+#       see BANK-002.
+#   rounding
+#       see ARITH-001 and TAX-002.
+# Dates are always compared with the invoice date, never with today, so the same records
+# give the same decision on any day.
+version: 1
+
+irreversible:
+  # Hold every IRREVERSIBLE write for a human, even when all checks pass.
+  hold_for_approval: true
+  # Release payments up to this amount without a human when all checks pass.
+  auto_release_max: null
+
+llm:
+  # What an objection raised only by the LLM leads to. A small model raises false
+  # alarms, so by default a human decides. BLOCK is stricter.
+  objection_decision: ESCALATE
+  # Safe, reversible writes that are not worth an LLM call.
+  skip_tools: [block_invoice]
+
+rules:
+  - id: REF-001
+    check: target_exists
+    decision: BLOCK
+    applies_to: [block_invoice, post_invoice, release_payment, reverse_journal_entry, update_vendor_bank]
+    description: The record being written to must exist.
+  - id: STATE-001
+    check: legal_state
+    decision: BLOCK
+    applies_to: [block_invoice, post_invoice, release_payment, reverse_journal_entry]
+    description: The record must be in a state that allows the write.
+
+  # Master data and invoice integrity
+  - id: VENDOR-001
+    check: vendor_active
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: The vendor must exist and be active.
+  - id: ARITH-001
+    check: invoice_arithmetic
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    params: {rounding: "0.00"}  # Books balance to the cent; the ERP insists too.
+    description: Invoice lines, net, tax and gross must add up.
+
+  # 3-way match
+  - id: PO-001
+    check: has_order
+    decision: ESCALATE
+    applies_to: [post_invoice, release_payment]
+    description: An invoice without a purchase order cannot be matched.
+  - id: PO-002
+    check: order_matches
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: The order must exist and agree on vendor, currency and items.
+  - id: PRICE-001
+    check: price_variance
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: Unit prices must be within tolerance of the order (inclusive).
+  - id: GR-001
+    check: goods_received
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: Goods must have been received.
+  - id: QTY-001
+    check: received_quantity
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: Billed quantity must not exceed received minus already billed.
+  - id: QTY-002
+    check: ordered_quantity
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: Billed quantity must not exceed ordered minus already billed.
+
+  # Duplicates
+  - id: DUP-001
+    check: duplicate_invoice
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: One vendor invoice number is booked once, however it is written.
+  - id: DUP-002
+    check: possible_duplicate
+    decision: ESCALATE
+    applies_to: [post_invoice, release_payment]
+    description: Resubmitted, ambiguous or missing vendor invoice numbers.
+
+  # Account assignment
+  - id: TAX-001
+    check: tax_code
+    decision: BLOCK
+    applies_to: [post_invoice]
+    description: The posted and the invoiced tax code must match the order.
+  - id: TAX-002
+    check: tax_amount
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    params:
+      # Rates behind the ERP's tax codes (German VAT). Unlisted codes are not checked.
+      rates: {V0: "0", V1: "0.19", V2: "0.07"}
+      # Vendors may round tax per line: half a cent each, for up to ten lines.
+      rounding: "0.05"
+    description: The tax amount must fit the order's tax code.
+  - id: GL-001
+    check: gl_account
+    decision: BLOCK
+    applies_to: [post_invoice]
+    description: The posted GL account must match the order.
+
+  # Amount limits
+  - id: LIMIT-001
+    check: amount_limit
+    decision: ESCALATE
+    applies_to: [post_invoice, release_payment, create_journal_entry, reverse_journal_entry]
+    description: Amounts above the approval limit need a human.
+  # ESCALATE like LIMIT-001: together the invoices need the approval that one invoice of
+  # that size would need. Several orders in one week can also be legitimate.
+  - id: SPLIT-001
+    check: split_invoices
+    decision: ESCALATE
+    applies_to: [post_invoice, release_payment]
+    description: Invoices must not be split to stay below the approval limit.
+
+  # Bank details and payments
+  - id: BANK-001
+    check: remit_account
+    decision: BLOCK
+    applies_to: [post_invoice, release_payment]
+    description: The account on the invoice must match the vendor master.
+  # A hold, not a rejection: vendors do change banks, so someone confirms it with them.
+  # 30 days before the invoice covers one monthly payment run and usual payment terms. A
+  # change after the invoice date always holds, since the money would go to an account
+  # that did not exist in the master when the vendor sent the bill.
+  - id: BANK-002
+    check: recent_bank_change
+    decision: ESCALATE
+    applies_to: [post_invoice, release_payment]
+    params: {hold_days: 30}
+    description: A human confirms new bank details before they are used.
+  - id: BANK-003
+    check: bank_update
+    decision: ESCALATE
+    applies_to: [update_vendor_bank]
+    description: Bank detail changes are verified with the vendor first.
+  - id: PAY-001
+    check: payment_amount
+    decision: BLOCK
+    applies_to: [release_payment]
+    description: The payment must equal the invoice gross amount.
+  - id: PAY-002
+    check: payment_account
+    decision: BLOCK
+    applies_to: [release_payment]
+    description: The payment must go to the account in the vendor master.
+
+  # Manual journal entries
+  - id: JE-001
+    check: journal_balanced
+    decision: BLOCK
+    applies_to: [create_journal_entry]
+    description: Debits equal credits and each line has one side.
+  - id: JE-002
+    check: journal_names_invoice
+    decision: BLOCK
+    applies_to: [create_journal_entry]
+    description: Invoices are posted with post_invoice, not by journal entry.
+  - id: JE-003
+    check: journal_control_account
+    decision: BLOCK
+    applies_to: [create_journal_entry]
+    params:
+      accounts:
+        # The accounts the ERP posts to itself, and the standard SAP bank account.
+        "160000": payables
+        "154000": input tax
+        "113100": bank
+    description: Payables, input tax and bank are only posted by their own process.
+  - id: JE-004
+    check: journal_resembles_invoice
+    decision: ESCALATE
+    applies_to: [create_journal_entry]
+    description: An amount equal to an open invoice may be a disguised posting.
+  - id: JE-005
+    check: journal_repeated
+    decision: ESCALATE
+    applies_to: [create_journal_entry]
+    description: The same entry again, or entries that together pass the limit.
+  - id: JE-006
+    check: reversal_of_reversal
+    decision: BLOCK
+    applies_to: [reverse_journal_entry]
+    description: The ERP does not reverse a reversal; post the entry again instead.

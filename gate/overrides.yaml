@@ -1,0 +1,10 @@
+# Effect classes that inference gets wrong for this ERP. Each entry replaces the
+# inferred class, and the gate reports it as an override. A write can never be
+# overridden to READ, because reads skip verification.
+#
+# Example:
+#   overrides:
+#     block_invoice: COMPENSATABLE
+#
+# Empty on purpose: every tool in docs/interfaces.md is inferred correctly.
+overrides: {}
