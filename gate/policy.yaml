@@ -164,7 +164,7 @@ rules:
     check: remit_account
     decision: BLOCK
     applies_to: [post_invoice, release_payment]
-    description: The account on the invoice must match the vendor master.
+    description: The account on the invoice must match the vendor master, or be the account the vendor was paid on before its bank details changed.
   # A hold, not a rejection: vendors do change banks, so someone confirms it with them.
   # 30 days before the invoice covers one monthly payment run and usual payment terms. A
   # change after the invoice date always holds, since the money would go to an account

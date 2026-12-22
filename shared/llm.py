@@ -225,7 +225,13 @@ class OllamaClient(_HttpClient):
                 {"type": "function", "function": t.model_dump()} for t in tools
             ]
         if schema is not None:
+            # ``format`` only constrains decoding. The model never sees the field names
+            # or descriptions unless they are in the prompt too.
             body["format"] = schema
+            body["messages"][-1]["content"] += (
+                "\n\nAnswer with one JSON object that follows this JSON Schema:\n"
+                + json.dumps(schema, separators=(",", ":"))
+            )
         data = self._post(f"{self._host}/api/chat", body, self._headers)
         tokens_in = int(data.get("prompt_eval_count") or 0)
         tokens_out = int(data.get("eval_count") or 0)

@@ -10,6 +10,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from gate.arguments import argument_problems
 from gate.policy import POLICY_PATH, Policy, load_policy
 from shared.contracts import (
     Decision,
@@ -21,6 +22,7 @@ from shared.contracts import (
     JournalStatus,
     Payment,
     ReceiptLine,
+    ToolCall,
 )
 from tests.gate.conftest import (
     IBAN,
@@ -826,3 +828,42 @@ def test_limits_can_be_configured(erp: ErpSnapshot) -> None:
             rule["params"] = {"limit": "1189.99"}
     outcome = Policy.model_validate(data).evaluate(context(erp, post()))
     assert [f.rule_id for f in outcome.findings] == ["LIMIT-001"]
+
+
+def facts_for(erp: ErpSnapshot, proposed: ToolCall) -> str:
+    return " ".join(load_policy().evaluate(context(erp, proposed)).facts)
+
+
+def test_payment_facts_count_paid_invoices_only(erp: ErpSnapshot) -> None:
+    erp.invoices[0].status = InvoiceStatus.POSTED
+    facts = facts_for(erp, pay())
+    assert "already paid" in facts
+    assert "already billed" not in facts
+
+
+def test_split_fact_names_the_invoices_it_leaves_out(erp: ErpSnapshot) -> None:
+    large = add_deal(erp, 2)
+    resize(erp, 1, "60000.00")
+    expected = f"Not counted, because each needs its own approval: {large.invoice_id}"
+    assert expected in facts_for(erp, post())
+
+
+def test_facts_name_a_later_copy_of_the_original(erp: ErpSnapshot) -> None:
+    copy = add_deal(erp, 2, ref=erp.invoices[0].vendor_ref)
+    copy.invoice_date = erp.invoices[0].invoice_date
+    copy.gross_amount = erp.invoices[0].gross_amount
+    assert f"{copy.invoice_id} (PARKED) is a later copy" in facts_for(erp, post())
+
+
+@pytest.mark.parametrize(
+    ("tool", "target"),
+    [
+        ("post_invoice", "invoice_id"),
+        ("block_invoice", "invoice_id"),
+        ("reverse_journal_entry", "entry_id"),
+        ("update_vendor_bank", "vendor_id"),
+    ],
+)
+def test_none_is_a_missing_argument(tool: str, target: str) -> None:
+    problems = argument_problems(call(tool, **{target: None}))
+    assert f"{tool} needs the argument {target!r}." in problems

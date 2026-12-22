@@ -142,6 +142,9 @@ test("malformed input gets a clear answer, not a bare 500", async () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: { code: "not_found" } });
   }
+  // Behind a TLS-terminating proxy such as Railway this used to be a bare 500.
+  const proxied = await fetch(`${base}/approvals/%`, { headers: { "X-Forwarded-Proto": "https" } });
+  expect(proxied.status).toBe(404);
   const missing = await fetch(`${base}/approvals/%`);
   expect(missing.status).toBe(404);
   expect(await missing.text()).toContain("Not found");

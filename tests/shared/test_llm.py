@@ -75,6 +75,16 @@ def test_ollama_tool_call_and_identity():
     assert client.info.quantization == "Q4_K_M"
 
 
+def test_ollama_shows_the_schema_to_the_model_without_changing_the_history():
+    seen = []
+    client = ollama(httpx.Response(200, json={"message": {"content": "{}"}}), seen)
+    history = [Message(role="user", content="hi")]
+    client.chat(history, schema=Answer.model_json_schema())
+    assert seen[0]["format"] == Answer.model_json_schema()
+    assert '"ok"' in seen[0]["messages"][-1]["content"]
+    assert history[0].content == "hi"
+
+
 def test_ollama_context_overflow_is_an_error(monkeypatch):
     monkeypatch.setenv("OLLAMA_NUM_CTX", "2000")
     reply = {"message": {"content": "x"}, "prompt_eval_count": 1500, "eval_count": 1}

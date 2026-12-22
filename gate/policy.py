@@ -531,6 +531,7 @@ def _compare_quantities(
     if ctx.invoice is None or ctx.order is None:
         return
     others = _already_billed(ctx)
+    counted = "paid" if ctx.call.tool == "release_payment" else "billed"
     billed = _quantities(others)
     on_order = {line.line_no for line in ctx.order.lines}
     for line_no, quantity in sorted(_quantities([ctx.invoice]).items()):
@@ -539,7 +540,7 @@ def _compare_quantities(
         limit, before = limits.get(line_no, 0), billed.get(line_no, 0)
         text = (
             f"Line {line_no}: {quantity} billed vs {limit} {word}"
-            f" minus {before} already billed"
+            f" minus {before} already {counted}"
         )
         if quantity + before > limit:
             yield Problem(
@@ -581,6 +582,12 @@ def duplicate_invoice(ctx: WriteContext, params: Params) -> Iterator[Problem | F
             f"{invoice.vendor_ref!r}, ignoring case, separators and leading zeros "
             f"({len(ctx.vendor_invoices)} compared)."
         )
+    for other in matches:
+        if _is_original(invoice, other) and _surely_same(other, invoice):
+            yield Fact(
+                f"{other.invoice_id} ({other.status}) is a later copy of this invoice. "
+                "This one is the original; the copy is the one to stop."
+            )
 
 
 @check
@@ -833,7 +840,19 @@ def split_invoices(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact
             f"{text}: looks split to avoid approval.", tuple(_inv(i) for i in group)
         )
     else:
-        yield Fact(f"{text}: no split.")
+        larger = [
+            i.invoice_id
+            for i in ctx.vendor_invoices
+            if i.invoice_id != invoice.invoice_id
+            and abs(i.invoice_date - invoice.invoice_date) <= window
+            and (i.gross_amount > limit or i.currency != invoice.currency)
+        ]
+        note = (
+            f" Not counted, because each needs its own approval: {', '.join(larger)}."
+            if larger
+            else ""
+        )
+        yield Fact(f"{text}: no split.{note}")
 
 
 # --------------------------------------------------------------- Bank and payment

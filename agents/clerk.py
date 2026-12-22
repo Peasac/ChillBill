@@ -16,7 +16,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Self, TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agents.calling import tool_loop
 from agents.matching import Case
@@ -38,11 +38,26 @@ MAX_INVOICES = 8
 class Extraction(BaseModel):
     """What the request is about."""
 
-    invoice_ids: list[str] = Field(default_factory=list)
-    vendor_id: str | None = None
-    po_id: str | None = None
-    vendor_ref: str | None = None
-    pay_requested: bool = False
+    # Optional when parsing, but the model must always write these two.
+    model_config = ConfigDict(
+        json_schema_extra={"required": ["invoice_ids", "pay_requested"]}
+    )
+
+    invoice_ids: list[str] = Field(
+        default_factory=list,
+        description="Every invoice ID in the request, such as INV-00001, or [].",
+    )
+    pay_requested: bool = Field(
+        default=False,
+        description="True only if the request asks for the payment to be made now.",
+    )
+    vendor_id: str | None = Field(
+        default=None, description="Vendor ID such as V-0001. Never a vendor name."
+    )
+    po_id: str | None = Field(default=None, description="PO ID such as PO-00001.")
+    vendor_ref: str | None = Field(
+        default=None, description="The vendor's own invoice number, not an INV- ID."
+    )
 
 
 class InvoiceDecision(BaseModel):

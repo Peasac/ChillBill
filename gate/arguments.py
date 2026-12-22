@@ -75,7 +75,12 @@ def argument_problems(call: ToolCall) -> list[str]:
     accepted = _WRITES.get(call.tool)
     if accepted is None:
         return []
-    given = call.args.keys()
+    # None for a required argument is the same as leaving it out.
+    given = {
+        name
+        for name, value in call.args.items()
+        if value is not None or name not in accepted.required
+    }
     problems = [
         f"{call.tool} does not accept the argument {shorten(name, 60)!r}."
         for name in sorted(given - accepted.required - accepted.optional)

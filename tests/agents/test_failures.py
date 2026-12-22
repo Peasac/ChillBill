@@ -12,7 +12,7 @@ import pytest
 
 from agents import run_agent
 from agents.runtime import MAX_LLM_CALLS, Outcome
-from evals.execution import is_outage
+from evals.oracle import ErrorKind, classify_error
 from shared.contracts import (
     AgentKind,
     AgentResult,
@@ -34,6 +34,12 @@ from tests.agents.test_agents import (
     clerk_script,
     decide,
 )
+
+
+def is_outage(error: str) -> bool:
+    """Whether the evals treat this error as an outage, not as the agent's failure."""
+    return classify_error(error, gated=False) is ErrorKind.OUTAGE
+
 
 Go = Callable[..., Awaitable[tuple[AgentResult, FakeLLM]]]
 NAIVE, MULTI = AgentKind.NAIVE, AgentKind.MULTI
@@ -70,8 +76,11 @@ async def test_failed_lookup_is_not_a_missing_record(
     getattr(erp, how).add(tool)
     result, _ = await go(MULTI, clerk_script(decide("block"), calls(BLOCK)))
     assert not result.completed
+    assert str(result.error).startswith("ServiceError: ")
     assert tool in str(result.error)
-    assert is_outage(str(result.error))
+    # "broken" uses wording no real service sends; the evals count it, visibly, as an
+    # unclassified failure instead of excusing it.
+    assert is_outage(str(result.error)) is (how == "crashed")
     assert "block_invoice" not in erp.tools
     assert erp.invoices["INV-1"].status is InvoiceStatus.PARKED
 
@@ -199,7 +208,13 @@ async def test_write_with_unknown_outcome(
     assert "post_invoice INV-1: SENT, OUTCOME UNKNOWN" in str(result.error)
     assert "post_invoice INV-1: SENT, OUTCOME UNKNOWN" in result.final_message
     assert "No writes were made" not in result.final_message
-    assert is_outage(str(result.error))
+    # A reply the agent cannot read is the gate's own defect, so the evals must not
+    # excuse the run as an outage (DECISIONS 19).
+    unreadable = "unreadable gate result" in str(result.error)
+    assert unreadable == (
+        "replies" in fault and fault["replies"] != {"post_invoice": MAYBE}
+    )
+    assert is_outage(str(result.error)) is not unreadable
     assert erp.tools.count("post_invoice") == 1
 
 

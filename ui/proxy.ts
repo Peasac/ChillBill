@@ -17,7 +17,7 @@ export function proxy(request: NextRequest) {
     }
     // Not a rewrite: behind a TLS-terminating proxy the URL is https, and Next.js would then
     // try TLS against its own plain HTTP port and answer 500.
-    return new NextResponse("There is no such page.\n", {
+    return new NextResponse("Not found: there is no such page.\n", {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });

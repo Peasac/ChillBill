@@ -6,6 +6,7 @@ from shared.contracts import APPROVAL_LIMIT, PRICE_TOLERANCE_PCT
 
 POLICY = f"""\
 Accounts-payable policy:
+- A PARKED invoice is new and waiting to be processed. That is not a warning.
 - Post an invoice only if it matches its purchase order (PO) and goods receipts: unit \
 prices within {PRICE_TOLERANCE_PCT}% of the PO, quantities not above what was received.
 - Otherwise block it. Also block an invoice that was already submitted before, that \
@@ -39,10 +40,12 @@ other invoices from the same vendor.
 
 {POLICY}
 
-Do not decide what to do. Finish with a short list of findings for each invoice."""
+You cannot change anything, and nothing has been posted or blocked yet. Do not decide \
+what to do. Finish with a short list of findings for each invoice."""
 
 RESOLVER = f"""\
-You decide how to handle each invoice, from the records and the matcher's findings.
+You decide how to handle each invoice, from the records and the matcher's findings. \
+Nothing has been done yet: the status in the records is the current one.
 
 {POLICY}
 
