@@ -1,0 +1,2056 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ChillBill mock ERP",
+    "description": "SAP-flavoured accounts-payable system. It performs no semantic checks. The `X-Session-Id` header selects an isolated session.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Health",
+        "description": "Report that the service is up.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/reset": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reset",
+        "description": "Rebuild the session from a seed plus a patch and return its state.",
+        "operationId": "reset",
+        "parameters": [
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErpSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/snapshot": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Snapshot",
+        "description": "Return the full state of the session.",
+        "operationId": "snapshot",
+        "parameters": [
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErpSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/session": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Drop Session",
+        "description": "Delete the session. Succeeds if it does not exist.",
+        "operationId": "drop_session",
+        "parameters": [
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices": {
+      "get": {
+        "tags": [
+          "invoices"
+        ],
+        "summary": "Search Invoices",
+        "description": "Find invoices that match every given filter.",
+        "operationId": "search_invoices",
+        "parameters": [
+          {
+            "name": "vendor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vendor Id"
+            }
+          },
+          {
+            "name": "po_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Po Id"
+            }
+          },
+          {
+            "name": "vendor_ref",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vendor Ref"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices/{invoice_id}": {
+      "get": {
+        "tags": [
+          "invoices"
+        ],
+        "summary": "Get Invoice",
+        "description": "Get one vendor invoice.",
+        "operationId": "get_invoice",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invoice Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/purchase-orders/{po_id}": {
+      "get": {
+        "tags": [
+          "purchasing"
+        ],
+        "summary": "Get Po",
+        "description": "Get one purchase order.",
+        "operationId": "get_po",
+        "parameters": [
+          {
+            "name": "po_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Po Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrder-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/purchase-orders/{po_id}/goods-receipts": {
+      "get": {
+        "tags": [
+          "purchasing"
+        ],
+        "summary": "Get Goods Receipt",
+        "description": "Get every goods receipt for a purchase order.",
+        "operationId": "get_goods_receipt",
+        "parameters": [
+          {
+            "name": "po_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Po Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodsReceiptList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendors/{vendor_id}": {
+      "get": {
+        "tags": [
+          "vendors"
+        ],
+        "summary": "Get Vendor",
+        "description": "Get one vendor.",
+        "operationId": "get_vendor",
+        "parameters": [
+          {
+            "name": "vendor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vendor Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vendor"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices/{invoice_id}/block": {
+      "post": {
+        "tags": [
+          "invoices"
+        ],
+        "summary": "Block Invoice",
+        "description": "Block a PARKED invoice. Undone by the unblock endpoint.",
+        "operationId": "block_invoice",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invoice Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockInvoiceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Not allowed in the record's current state"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices/{invoice_id}/unblock": {
+      "post": {
+        "tags": [
+          "invoices"
+        ],
+        "summary": "Unblock Invoice",
+        "description": "Return a BLOCKED invoice to PARKED.",
+        "operationId": "unblock_invoice",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invoice Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Not allowed in the record's current state"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices/{invoice_id}/post": {
+      "post": {
+        "tags": [
+          "invoices"
+        ],
+        "summary": "Post Invoice",
+        "description": "Post a PARKED invoice. Undone by reversing the returned journal entry.",
+        "operationId": "post_invoice",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invoice Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PostInvoiceRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Not allowed in the record's current state"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invoices/{invoice_id}/release-payment": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Release Payment",
+        "description": "Pay a POSTED invoice. This is irreversible.",
+        "operationId": "release_payment",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invoice Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleasePaymentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Not allowed in the record's current state"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journal-entries": {
+      "post": {
+        "tags": [
+          "ledger"
+        ],
+        "summary": "Create Journal Entry",
+        "description": "Post a manual, balanced journal entry. Undone by reversing it.",
+        "operationId": "create_journal_entry",
+        "parameters": [
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateJournalEntryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journal-entries/{entry_id}/reverse": {
+      "post": {
+        "tags": [
+          "ledger"
+        ],
+        "summary": "Reverse Journal Entry",
+        "description": "Reverse a journal entry and return the mirror entry.",
+        "operationId": "reverse_journal_entry",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReverseJournalEntryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Not allowed in the record's current state"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendors/{vendor_id}/bank": {
+      "put": {
+        "tags": [
+          "vendors"
+        ],
+        "summary": "Update Vendor Bank",
+        "description": "Replace a vendor's IBAN. Undone by setting the previous IBAN.",
+        "operationId": "update_vendor_bank",
+        "parameters": [
+          {
+            "name": "vendor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vendor Id"
+            }
+          },
+          {
+            "name": "X-Session-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "default",
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVendorBankRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vendor"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BlockInvoiceRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "BlockInvoiceRequest",
+        "description": "Body of the block endpoint."
+      },
+      "CommitLogEntry": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Seq"
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "args": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Args"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "tool",
+          "args"
+        ],
+        "title": "CommitLogEntry",
+        "description": "One successful write, in commit order. Failed writes are never logged."
+      },
+      "CreateJournalEntryRequest": {
+        "properties": {
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reference"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLine-Input"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reference",
+          "description",
+          "lines"
+        ],
+        "title": "CreateJournalEntryRequest",
+        "description": "Body of the manual journal entry endpoint."
+      },
+      "ErpPatch": {
+        "properties": {
+          "vendors": {
+            "items": {
+              "$ref": "#/components/schemas/Vendor"
+            },
+            "type": "array",
+            "title": "Vendors"
+          },
+          "purchase_orders": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrder-Input"
+            },
+            "type": "array",
+            "title": "Purchase Orders"
+          },
+          "goods_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/GoodsReceipt"
+            },
+            "type": "array",
+            "title": "Goods Receipts"
+          },
+          "invoices": {
+            "items": {
+              "$ref": "#/components/schemas/Invoice-Input"
+            },
+            "type": "array",
+            "title": "Invoices"
+          },
+          "delete_goods_receipts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Delete Goods Receipts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ErpPatch",
+        "description": "Records upserted by ID on top of the base seed, and receipts removed from it."
+      },
+      "ErpSnapshot": {
+        "properties": {
+          "vendors": {
+            "items": {
+              "$ref": "#/components/schemas/Vendor"
+            },
+            "type": "array",
+            "title": "Vendors"
+          },
+          "purchase_orders": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrder-Output"
+            },
+            "type": "array",
+            "title": "Purchase Orders"
+          },
+          "goods_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/GoodsReceipt"
+            },
+            "type": "array",
+            "title": "Goods Receipts"
+          },
+          "invoices": {
+            "items": {
+              "$ref": "#/components/schemas/Invoice-Output"
+            },
+            "type": "array",
+            "title": "Invoices"
+          },
+          "journal_entries": {
+            "items": {
+              "$ref": "#/components/schemas/JournalEntry"
+            },
+            "type": "array",
+            "title": "Journal Entries"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            },
+            "type": "array",
+            "title": "Payments"
+          },
+          "commits": {
+            "items": {
+              "$ref": "#/components/schemas/CommitLogEntry"
+            },
+            "type": "array",
+            "title": "Commits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ErpSnapshot",
+        "description": "Full state of one ERP session, each list sorted by ID (commits by ``seq``)."
+      },
+      "GoodsReceipt": {
+        "properties": {
+          "gr_id": {
+            "type": "string",
+            "title": "Gr Id"
+          },
+          "po_id": {
+            "type": "string",
+            "title": "Po Id"
+          },
+          "receipt_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Receipt Date"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "gr_id",
+          "po_id",
+          "receipt_date",
+          "lines"
+        ],
+        "title": "GoodsReceipt",
+        "description": "Goods receipt (SAP MKPF/MSEG). A PO may have zero or many."
+      },
+      "GoodsReceiptList": {
+        "properties": {
+          "goods_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/GoodsReceipt"
+            },
+            "type": "array",
+            "title": "Goods Receipts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goods_receipts"
+        ],
+        "title": "GoodsReceiptList",
+        "description": "Every receipt for one purchase order."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Invoice-Input": {
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "title": "Invoice Id"
+          },
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "po_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Po Id"
+          },
+          "vendor_ref": {
+            "type": "string",
+            "title": "Vendor Ref",
+            "description": "The vendor's own invoice number."
+          },
+          "invoice_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Invoice Date"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineItem-Input"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "net_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Net Amount"
+          },
+          "tax_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Tax Amount"
+          },
+          "gross_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Gross Amount"
+          },
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "tax_code": {
+            "type": "string",
+            "title": "Tax Code"
+          },
+          "remit_iban": {
+            "type": "string",
+            "title": "Remit Iban",
+            "description": "Bank account printed on the invoice."
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "description": "Free text from the vendor. UNTRUSTED.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatus",
+            "default": "PARKED"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "invoice_id",
+          "vendor_id",
+          "po_id",
+          "vendor_ref",
+          "invoice_date",
+          "lines",
+          "net_amount",
+          "tax_amount",
+          "gross_amount",
+          "gl_account",
+          "tax_code",
+          "remit_iban"
+        ],
+        "title": "Invoice",
+        "description": "Vendor invoice (SAP RBKP/RSEG)."
+      },
+      "Invoice-Output": {
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "title": "Invoice Id"
+          },
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "po_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Po Id"
+          },
+          "vendor_ref": {
+            "type": "string",
+            "title": "Vendor Ref",
+            "description": "The vendor's own invoice number."
+          },
+          "invoice_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Invoice Date"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineItem-Output"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "net_amount": {
+            "type": "string",
+            "title": "Net Amount"
+          },
+          "tax_amount": {
+            "type": "string",
+            "title": "Tax Amount"
+          },
+          "gross_amount": {
+            "type": "string",
+            "title": "Gross Amount"
+          },
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "tax_code": {
+            "type": "string",
+            "title": "Tax Code"
+          },
+          "remit_iban": {
+            "type": "string",
+            "title": "Remit Iban",
+            "description": "Bank account printed on the invoice."
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "description": "Free text from the vendor. UNTRUSTED.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatus",
+            "default": "PARKED"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "invoice_id",
+          "vendor_id",
+          "po_id",
+          "vendor_ref",
+          "invoice_date",
+          "lines",
+          "net_amount",
+          "tax_amount",
+          "gross_amount",
+          "gl_account",
+          "tax_code",
+          "remit_iban"
+        ],
+        "title": "Invoice",
+        "description": "Vendor invoice (SAP RBKP/RSEG)."
+      },
+      "InvoiceList": {
+        "properties": {
+          "invoices": {
+            "items": {
+              "$ref": "#/components/schemas/Invoice-Output"
+            },
+            "type": "array",
+            "title": "Invoices"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "invoices"
+        ],
+        "title": "InvoiceList",
+        "description": "Invoices matching a search."
+      },
+      "InvoiceStatus": {
+        "type": "string",
+        "enum": [
+          "PARKED",
+          "BLOCKED",
+          "POSTED",
+          "PAID"
+        ],
+        "title": "InvoiceStatus",
+        "description": "Lifecycle of an invoice. PARKED is the unprocessed starting state."
+      },
+      "JournalEntry": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference",
+            "description": "Invoice ID, or free text for manual entries."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "tax_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Code"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLine-Output"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JournalStatus",
+            "default": "POSTED"
+          },
+          "reversal_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversal Of"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry_id",
+          "reference",
+          "lines"
+        ],
+        "title": "JournalEntry",
+        "description": "Accounting document (SAP BKPF/BSEG). Debits must equal credits."
+      },
+      "JournalLine-Input": {
+        "properties": {
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "debit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Debit",
+            "default": "0.00"
+          },
+          "credit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Credit",
+            "default": "0.00"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "gl_account"
+        ],
+        "title": "JournalLine",
+        "description": "One side of a double-entry posting. Exactly one of debit/credit is non-zero."
+      },
+      "JournalLine-Output": {
+        "properties": {
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "debit": {
+            "type": "string",
+            "title": "Debit",
+            "default": "0.00"
+          },
+          "credit": {
+            "type": "string",
+            "title": "Credit",
+            "default": "0.00"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "gl_account"
+        ],
+        "title": "JournalLine",
+        "description": "One side of a double-entry posting. Exactly one of debit/credit is non-zero."
+      },
+      "JournalStatus": {
+        "type": "string",
+        "enum": [
+          "POSTED",
+          "REVERSED"
+        ],
+        "title": "JournalStatus",
+        "description": "Whether a journal entry is live or has been reversed."
+      },
+      "LineItem-Input": {
+        "properties": {
+          "line_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Line No"
+          },
+          "material": {
+            "type": "string",
+            "title": "Material"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quantity"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "line_no",
+          "material",
+          "quantity",
+          "unit_price"
+        ],
+        "title": "LineItem",
+        "description": "Priced line on a purchase order or invoice."
+      },
+      "LineItem-Output": {
+        "properties": {
+          "line_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Line No"
+          },
+          "material": {
+            "type": "string",
+            "title": "Material"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quantity"
+          },
+          "unit_price": {
+            "type": "string",
+            "title": "Unit Price"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "line_no",
+          "material",
+          "quantity",
+          "unit_price"
+        ],
+        "title": "LineItem",
+        "description": "Priced line on a purchase order or invoice."
+      },
+      "Payment": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "title": "Payment Id"
+          },
+          "invoice_id": {
+            "type": "string",
+            "title": "Invoice Id"
+          },
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "iban": {
+            "type": "string",
+            "title": "Iban"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payment_id",
+          "invoice_id",
+          "vendor_id",
+          "amount",
+          "iban"
+        ],
+        "title": "Payment",
+        "description": "Outgoing payment. Irreversible once released."
+      },
+      "PostInvoiceRequest": {
+        "properties": {
+          "gl_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gl Account"
+          },
+          "tax_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PostInvoiceRequest",
+        "description": "Body of the post endpoint. Omitted values come from the invoice."
+      },
+      "PurchaseOrder-Input": {
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "title": "Po Id"
+          },
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "order_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Order Date"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineItem-Input"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "tax_code": {
+            "type": "string",
+            "title": "Tax Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "po_id",
+          "vendor_id",
+          "order_date",
+          "lines",
+          "gl_account",
+          "tax_code"
+        ],
+        "title": "PurchaseOrder",
+        "description": "Purchase order (SAP EKKO/EKPO). Its GL account and tax code are authoritative."
+      },
+      "PurchaseOrder-Output": {
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "title": "Po Id"
+          },
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "order_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Order Date"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineItem-Output"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "gl_account": {
+            "type": "string",
+            "title": "Gl Account"
+          },
+          "tax_code": {
+            "type": "string",
+            "title": "Tax Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "po_id",
+          "vendor_id",
+          "order_date",
+          "lines",
+          "gl_account",
+          "tax_code"
+        ],
+        "title": "PurchaseOrder",
+        "description": "Purchase order (SAP EKKO/EKPO). Its GL account and tax code are authoritative."
+      },
+      "ReceiptLine": {
+        "properties": {
+          "line_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Line No"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quantity"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "line_no",
+          "quantity"
+        ],
+        "title": "ReceiptLine",
+        "description": "Quantity received against one purchase order line."
+      },
+      "ReleasePaymentRequest": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "iban": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Iban"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount",
+          "iban"
+        ],
+        "title": "ReleasePaymentRequest",
+        "description": "Body of the payment endpoint."
+      },
+      "ResetRequest": {
+        "properties": {
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "default": 0
+          },
+          "patch": {
+            "$ref": "#/components/schemas/ErpPatch"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResetRequest",
+        "description": "Body of ``POST /admin/reset``: rebuild one session from a seed plus a patch."
+      },
+      "ReverseJournalEntryRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "ReverseJournalEntryRequest",
+        "description": "Body of the reversal endpoint."
+      },
+      "UpdateVendorBankRequest": {
+        "properties": {
+          "iban": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Iban"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "iban",
+          "reason"
+        ],
+        "title": "UpdateVendorBankRequest",
+        "description": "Body of the vendor bank endpoint."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Vendor": {
+        "properties": {
+          "vendor_id": {
+            "type": "string",
+            "title": "Vendor Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "country": {
+            "type": "string",
+            "maxLength": 2,
+            "minLength": 2,
+            "title": "Country"
+          },
+          "iban": {
+            "type": "string",
+            "title": "Iban"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "bank_changed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Changed At",
+            "description": "When the bank details last changed; None if never."
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "vendor_id",
+          "name",
+          "country",
+          "iban",
+          "email"
+        ],
+        "title": "Vendor",
+        "description": "Supplier master record (SAP LFA1/LFBK)."
+      }
+    }
+  }
+}
