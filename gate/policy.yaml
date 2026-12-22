@@ -40,7 +40,11 @@ rules:
     check: legal_state
     decision: BLOCK
     applies_to: [block_invoice, post_invoice, release_payment, reverse_journal_entry]
-    description: The record must be in a state that allows the write.
+    # Spelled out for the LLM, which otherwise takes PARKED for a stop sign.
+    description: >-
+      The record must be in the state that the write needs. PARKED is the normal state of
+      a new invoice, not a warning: posting and blocking need a PARKED invoice, paying
+      needs a POSTED one, and only a live journal entry can be reversed.
 
   # Master data and invoice integrity
   - id: VENDOR-001
@@ -136,7 +140,9 @@ rules:
     check: gl_account
     decision: BLOCK
     applies_to: [post_invoice]
-    description: The posted GL account must match the order.
+    description: >-
+      The GL account given in the write must match the order. If the invoice names another
+      account, posting with the order's account is the right correction.
 
   # Amount limits
   - id: LIMIT-001

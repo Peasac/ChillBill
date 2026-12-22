@@ -803,6 +803,13 @@ def test_every_finding_of_the_shipped_policy_has_text(erp: ErpSnapshot) -> None:
         assert rule.description, rule.id
 
 
+def test_policy_text_explains_the_normal_state_of_an_invoice() -> None:
+    """Without it, the model reviewer objected to correct postings."""
+    text = {rule.id: rule.description for rule in load_policy().rules}
+    assert "PARKED is the normal state" in text["STATE-001"]
+    assert "right correction" in text["GL-001"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
