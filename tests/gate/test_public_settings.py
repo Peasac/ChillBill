@@ -103,7 +103,13 @@ def test_without_new_variables_the_gate_starts_as_before(
         gate_main.uvicorn, "run", lambda *args, **kw: started.append((args, kw))
     )
     gate_main.main()
-    options = {"host": "127.0.0.1", "port": 8123, "workers": 1}
+    # The keep-alive must outlast the time for which the UI reuses a connection.
+    options = {
+        "host": "127.0.0.1",
+        "port": 8123,
+        "workers": 1,
+        "timeout_keep_alive": 75,
+    }
     assert started == [(("gate.app:app",), options)]
 
 

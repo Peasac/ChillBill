@@ -7,7 +7,7 @@ install:
 	uv sync
 
 test:
-	uv run pytest -n 4 -m "not docker and not llm"
+	uv run pytest -n 4 -m "not docker and not llm and not ui"
 
 lint:
 	uv run ruff check . && uv run ruff format --check .

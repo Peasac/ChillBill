@@ -33,6 +33,9 @@ def main() -> None:
         host=os.environ.get("HOST") or "0.0.0.0",
         port=int(os.environ.get("PORT") or 8000),
         workers=1,
+        # Longer than clients reuse an idle connection. With uvicorn's 5 s a client can
+        # pick one that is just being closed and lose the request.
+        timeout_keep_alive=75,
         **options,
     )
 

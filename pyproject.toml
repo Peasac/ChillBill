@@ -62,4 +62,5 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
   "docker: needs the docker compose stack running",
   "llm: calls a real model",
+  "ui: needs Node and the built UI (cd ui && npm ci && npm run build)",
 ]
