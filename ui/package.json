@@ -14,7 +14,7 @@
     "lint": "oxlint --deny-warnings",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "npm run test:unit && npm run test:roundtrip",
-    "test:unit": "vitest run --exclude tests/roundtrip*.test.ts",
+    "test:unit": "vitest run --exclude \"tests/roundtrip*.test.ts\"",
     "test:roundtrip": "npm run build && vitest run tests/roundtrip",
     "stub-gate": "node tests/stub-gate.ts"
   },
