@@ -9,6 +9,10 @@ Every ERP and gate request may carry `X-Session-Id` (default `default`), over HT
 MCP. Sessions are fully isolated: records, commit log, approvals and audit chain.
 Evals and the public sandbox use one session per run or visitor.
 
+Agents also send `X-Agent-Id` (`clerk-multi` or `clerk-naive`). The gate records it in
+`ToolCall.agent_id` and the audit log, as `unknown` when absent. It is a label supplied by
+the caller, not authentication.
+
 ## Ports and environment
 
 | Service | Port | MCP endpoint | Env |
