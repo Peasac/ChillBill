@@ -208,9 +208,28 @@ a language model that judges alone on shortened evidence, and the full gate. It 
 writes that got through, good writes that were blocked, completed tasks, escalations, time and
 tokens.
 
-<!-- EVAL RESULTS: pending -->
+Results for 30 tasks, 3 repetitions and `qwen3.5:4b` in every role, at commit `a0fd066`. Brackets
+are 95% intervals. Held writes are decided by a simulated approver that is never wrong, except in
+the third column.
 
-The full evaluation is still running, and its report will be at [evals/results.md](evals/results.md).
+| Condition | Runs with a bad write | The same, if a person approves everything | Tasks passed | Tasks passed 3 out of 3 times | Runs sent to a person |
+|---|---|---|---|---|---|
+| No gate | 17.8% [6.7, 32.2] | 17.8% [6.7, 32.2] | 73.3% [57.8, 85.6] | 63.3% [46.7, 80.0] | 0% |
+| Rules only | 0% (up to 9.5%) | 8.9% [0.0, 20.0] | 74.4% [60.0, 86.7] | 66.7% [50.0, 83.3] | 20.0% [7.8, 34.4] |
+| Model judge alone, shortened evidence | 2.2% [0.0, 6.7] | 8.9% [0.0, 18.9] | 50.0% [33.3, 66.7] | 43.3% [26.7, 60.0] | 6.7% [0.0, 16.7] |
+| Full gate: rules and model | 0% (up to 9.5%) | 8.9% [0.0, 20.0] | 64.4% [47.8, 78.9] | 56.7% [40.0, 73.3] | 34.4% [18.9, 50.0] |
+
+- **Checking before the commit helped.** Without a gate, bad writes got through in 16 of 90 runs.
+  With rules, none did.
+- **The model review added nothing here.** The full gate stopped no bad write that rules alone let
+  through, passed fewer tasks, and sent more work to people.
+- **Most of its objections had one cause.** It objected to 29 of the 35 postings that passed every
+  rule, and all 35 were correct. In 25 cases it took the status `PARKED`, the normal state before
+  posting, for a stop sign. Its instructions did not explain that status.
+- **A careless approver undoes much of the benefit**, as the third column shows.
+
+All runs finished without errors or timeouts. The [full report](evals/results.md) has every
+metric, and the [paper outline](docs/paper_outline.md#7-results) discusses them.
 
 To run it, start Ollama, pull the model, and copy the settings:
 
@@ -245,7 +264,7 @@ conditions, so 360 runs. Expect hours on a small GPU. The same command resumes a
 
 - Nothing is deployed yet, so there is no public demo.
 - Gemini, the model planned for production, has been tested only with mocked replies.
-- The end-to-end test with a real model has not been run yet.
+- With a real model, the end-to-end test covers one clean invoice per agent, on the rules-only gate.
 - Tracing to Langfuse or MLflow is not built. There are JSON logs, metrics and the audit log.
 - There is no connection to a real SAP system.
 

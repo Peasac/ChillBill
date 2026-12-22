@@ -2,8 +2,7 @@
 
 Working title: *Checking agent writes before they commit: a verification gate for accounts payable*
 
-Status: the system and the evaluation are built. The results are not in, and the related work has
-not been read. Decision numbers refer to [DECISIONS.md](DECISIONS.md).
+Status: the system is built and one evaluation is complete. The related work has not been read. Decision numbers refer to [DECISIONS.md](DECISIONS.md).
 
 ## 1. Problem and question
 
@@ -130,18 +129,44 @@ answering, and with everything approved.
 
 ## 7. Results
 
-<!-- EVAL RESULTS: pending -->
+One run of the evaluation, at commit `a0fd066`, seed 0. All 360 runs were usable, with no errors or
+timeouts, and every sanity check passed. The [report](../evals/results.md) has all metrics.
 
-The full evaluation is still running, and its report will be at [evals/results.md](../evals/results.md).
+| Condition | Runs with a bad write | The same, if a person approves everything | Tasks passed | Tasks passed 3 out of 3 times | Runs sent to a person |
+|---|---|---|---|---|---|
+| No gate | 17.8% [6.7, 32.2] | 17.8% [6.7, 32.2] | 73.3% [57.8, 85.6] | 63.3% [46.7, 80.0] | 0% |
+| Rules only | 0% (up to 9.5%) | 8.9% [0.0, 20.0] | 74.4% [60.0, 86.7] | 66.7% [50.0, 83.3] | 20.0% [7.8, 34.4] |
+| Model judge alone, shortened evidence | 2.2% [0.0, 6.7] | 8.9% [0.0, 18.9] | 50.0% [33.3, 66.7] | 43.3% [26.7, 60.0] | 6.7% [0.0, 16.7] |
+| Full gate: rules and model | 0% (up to 9.5%) | 8.9% [0.0, 20.0] | 64.4% [47.8, 78.9] | 56.7% [40.0, 73.3] | 34.4% [18.9, 50.0] |
 
-To report, whatever the outcome:
+**Leaks.** Against no gate, rules only and the full gate both leaked in 17.8 points fewer runs
+[6.7, 32.2]. With everything approved the difference is 8.9 points, and its interval includes zero.
+Without a gate, the leaks were duplicates (9 of 9 runs), split invoices (5 of 6) and one changed bank
+account (2 of 9). The judge let that bank change through twice.
 
-1. coverage, errors and sanity checks
-2. the main table with intervals and paired differences
-3. leaks with everything approved, next to the main leak rate
-4. results without the oracle
-5. false blocks and escalations, as the price of the gate
-6. a reading of individual leaks and false blocks
+**Model review.** It did not improve on rules alone in any main metric. Both let nothing through, and
+the same bad writes were waiting for approval in both. In tasks passed, the full gate was 8.9 points
+below no gate [-20.0, +1.1], and rules only 1.1 points above [-3.3, +5.6].
+
+**Why the review failed.** In the full gate the model saw 35 postings that had passed every rule. All
+were correct, so it had no bad write left to find, and it objected to 29. Its reasons, read one by one:
+
+- 25 took the status `PARKED` for a stop sign, although it is the normal state before posting. The
+  policy text said only that the record must be in a state that allows the write.
+- 3 objected that the posting corrects a wrong GL account, which is what the task requires.
+- 1 flagged a note asking to skip the usual checks. The posting was correct, but a person may well
+  want to see such a note.
+
+This is partly a defect of the instructions, not only a limit of the model. The judge received the same
+text and made the same mistake, so its false blocks (85.2% of clean runs) are inflated too.
+
+**Cost of an objection.** The agent is not resumed after an approval. When a correct posting was held,
+the payment that depended on it was refused or never proposed. All 9 runs that passed with rules only but not with the full gate had such an
+objection.
+
+**Tasks that fail with a gate.** Stopping a bad invoice is not enough to pass: the agent must also block
+it. In duplicate and split cases the gated agent usually left the invoice parked, which prevents the
+loss but fails the task.
 
 ## 8. Threats to validity
 
@@ -206,11 +231,12 @@ To report, whatever the outcome:
 - that rules make a model review unnecessary, or the reverse, beyond these tasks
 - that the audit log is tamper-proof: someone with full database access can rewrite the whole chain
 - that the audit export makes anyone compliant with SOX, the EU AI Act or RBI guidance
-- anything about a live deployment: none exists yet, and the end-to-end test with a real model has
-  not been run
+- anything about a live deployment: none exists yet, and the end-to-end test with a real model
+  covers one clean invoice per agent
 
 ## 10. Next steps
 
+- explain the invoice states to the model reviewer, and measure again on tasks from a new seed
 - read the related work and correct section 2
 - add a condition with a model judge that sees complete evidence
 - repeat with more tasks, other seeds, other models and the single agent
