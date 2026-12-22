@@ -1,5 +1,6 @@
 /** Starts the built app as a process of its own. */
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { vi } from "vitest";
@@ -34,6 +35,8 @@ export function launch(port: number, env: Record<string, string>): ChildProcess 
 export interface App {
   base: string;
   output(): string;
+  /** Resident memory in bytes. Linux only. */
+  memory(): number;
   stop(): void;
 }
 
@@ -51,5 +54,9 @@ export async function startApp(env: Record<string, string>): Promise<App> {
     },
     { timeout: 60_000, interval: 200 },
   );
-  return { base, output: () => output, stop: () => app.kill() };
+  const memory = () => {
+    const status = readFileSync(`/proc/${app.pid}/status`, "utf8");
+    return Number(/^VmRSS:\s+(\d+) kB$/m.exec(status)?.[1]) * 1024;
+  };
+  return { base, output: () => output, memory, stop: () => app.kill() };
 }

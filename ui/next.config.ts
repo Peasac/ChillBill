@@ -21,6 +21,10 @@ const config: NextConfig = {
   outputFileTracingRoot: import.meta.dirname,
   turbopack: { root: import.meta.dirname },
   poweredByHeader: false,
+  // Next.js buffers this much of every request that `proxy.ts` matches, before a route can
+  // refuse it. The default of 10 MB would let a few uploads fill the memory. It must stay
+  // above MAX_DECISION in `lib/proxy.ts`, so that a route sees that a body is too large.
+  experimental: { proxyClientMaxBodySize: 100_000 },
   async headers() {
     return [
       {
