@@ -12,3 +12,5 @@
 | 8 | 2026-12-23 | Snapshots include a commit log | Leaks stay detectable even when a bad write is later reversed. |
 | 9 | 2026-12-23 | Unit tests use SQLite, integration uses Postgres | Tests run without Docker and use less memory. |
 | 10 | 2026-12-23 | Ollama context overflow raises an error | Ollama silently drops old tokens, which would hide evidence from the verifier. |
+| 11 | 2026-12-23 | Production database is Neon; local development, evals and compose use `postgres:17-alpine` | Human's choice. Neon scales to zero for an idle demo. Local Postgres keeps evals free of network noise and compose self-contained. Use the direct connection string, and tolerate cold starts and dropped idle connections (`pool_pre_ping`). |
+| 12 | 2026-12-23 | Keep images small: slim multi-stage builds, shared Python base layers, per-service dependency groups (`agents`, `evals`), Next.js standalone output, strict `.dockerignore` | Human's request; about 7 GB of disk is free. Report measured sizes in the integration handoff. |

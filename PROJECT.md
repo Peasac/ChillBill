@@ -106,11 +106,11 @@ Next.js: escalation inbox (evidence, reasons, approve/reject), audit log viewer,
 **Done when:** `make eval-small` (30 tasks, k=3, cheap model) runs end-to-end and writes results.
 
 ### 6.8 `deploy/` — public demo deployment
-- Target: **Railway** (primary): one Railway project with services `erp_mock`, `gate`, `ui` (each from its Dockerfile) + the Railway Postgres plugin; services talk over Railway's private network; only `ui` and `gate` get public domains.
+- Target: **Railway** (primary): one Railway project with services `erp_mock`, `gate`, `ui` (each from its Dockerfile), with **Neon** as the production Postgres (`DATABASE_URL`, direct connection string, TLS required); services talk over Railway's private network; only `ui` and `gate` get public domains.
 - Per-service `railway.toml` (build = Dockerfile, healthcheck path, restart policy); env vars documented in `.env.example` and set via `railway variables`.
 - LLM calls in production via **Gemini** (`LLM_PROVIDER=gemini`); Railway can't reach a laptop's Ollama, so Ollama is dev-only. Other providers still work via env.
 - Kept as documented alternatives (not deployed by default): Azure Container Apps (Bicep) and AWS EC2 + docker compose.
-- `deploy/README.md` with exact step-by-step commands: install CLI, `railway login`, `railway init`, add Postgres, link each service, set variables, `railway up`, set domains, run DB migrations + seed, smoke test, view logs, rollback, set a spending limit.
+- `deploy/README.md` with exact step-by-step commands: install CLI, `railway login`, `railway init`, create the Neon database (Railway Postgres documented as the alternative), link each service, set variables, `railway up`, set domains, run DB migrations + seed, smoke test, view logs, rollback, set a spending limit.
 - Public **sandbox mode**: each visitor gets an isolated seeded ERP session (session id → schema or seed), auto-reset after 30 min; a "Run demo task" button that runs the agent through the gate live.
 - Protection: rate limiting per IP, daily LLM budget cap (env), cheapest model by default, simple password/magic-link on the approval inbox, no real financial data anywhere.
 - Observability: structured JSON logs, `/health` endpoints, basic metrics page; traces to MLflow or Langfuse if keys are set.
