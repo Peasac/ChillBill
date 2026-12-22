@@ -6,7 +6,7 @@ file in this repository.
 
 ## Not ready for the public yet
 
-These parts of PROJECT.md §6.8 are **not built**:
+These parts of docs/spec.md §6.8 are **not built**:
 
 - login on the approval inbox: anyone who can open the UI or the gate can approve payments
 - sandbox sessions: visitors share the `default` session unless they choose another, and

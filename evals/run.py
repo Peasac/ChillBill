@@ -1,6 +1,6 @@
 """Run the evaluation: ``python -m evals.run``.
 
-Settings come from the environment or ``.env``; see ``evals/HANDOFF.md`` for the list.
+Settings come from the environment or ``.env``; see ``evals/config.py`` for the list.
 ``--report`` rewrites the report of the latest experiment, or of the one given, without
 running anything.
 """

@@ -31,3 +31,12 @@ test-results/
 evals/runs/
 .claude/settings.local.json
 .DS_Store
+
+# agent working files (PROJECT.md is committed as docs/spec.md)
+/CLAUDE.md
+/PROJECT.md
+/PROGRESS.md
+.claude/
+**/HANDOFF.md
+/docs/plan.md
+/docs/KNOWN_ISSUES.md
