@@ -12,7 +12,7 @@ Order of authority:
    good work with nobody noticing, while a wrong ESCALATE costs one human look.
 4. If the LLM fails in any way, the verdict is ESCALATE.
 
-``llm_judge_truncated`` is the experimental baseline of docs/spec.md 6.7: the LLM decides
+``llm_judge_truncated`` is the experimental baseline of the spec, 6.7: the LLM decides
 alone, on evidence cut to ``LLM_TRUNCATE_TOKENS`` tokens, with no rule engine and no
 computed facts. It gets the same instructions and the same company policy as the full
 verifier, and is told what was cut, so that the comparison measures only those two
