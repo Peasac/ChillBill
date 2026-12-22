@@ -14,7 +14,9 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from pydantic import Field, ValidationError
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from gate.arguments import MAX_VALUE_LENGTH
 from gate.erp import Erp, ErpError, HttpErp
 from gate.report import build_pdf
 from gate.service import ApprovalNotFound, ApprovalResolved, Gate
@@ -44,6 +46,7 @@ MAX_ID_LENGTH = 200
 
 NonEmpty = Annotated[str, Field(min_length=1)]
 PositiveMoney = Annotated[Money, Field(gt=0)]
+SearchFilter = Annotated[str, Field(max_length=MAX_VALUE_LENGTH)]
 
 
 def create_app(
@@ -88,6 +91,7 @@ def create_app(
             engine.dispose()
 
     app = FastAPI(title="ChillBill gate", lifespan=lifespan)
+    app.add_middleware(_OneSession)
     _add_routes(app, get_gate)
     app.mount("/", mcp_app)
     return app
@@ -105,6 +109,28 @@ def gate_mode(requested: str | None) -> GateMode:
 
 
 # --------------------------------------------------------------------------- HTTP
+
+
+class _OneSession:
+    """Refuse requests that name more than one session, over HTTP and MCP alike.
+
+    Which header counts would depend on the library, so a proxy and the gate could
+    disagree about whose records are touched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        name = SESSION_HEADER.lower().encode()
+        given = [key for key, _ in scope.get("headers", ()) if key.lower() == name]
+        if scope["type"] == "http" and len(given) > 1:
+            reply = JSONResponse(
+                {"detail": f"{SESSION_HEADER} was sent more than once"}, status_code=400
+            )
+            await reply(scope, receive, send)
+            return
+        await self._app(scope, receive, send)
 
 
 def _session(
@@ -272,9 +298,9 @@ def create_mcp(get_gate: Callable[[], Gate]) -> FastMCP:
 
     @mcp.tool
     def search_invoices(
-        vendor_id: str | None = None,
-        po_id: str | None = None,
-        vendor_ref: str | None = None,
+        vendor_id: SearchFilter | None = None,
+        po_id: SearchFilter | None = None,
+        vendor_ref: SearchFilter | None = None,
         status: InvoiceStatus | None = None,
     ) -> dict[str, Any]:
         """Find invoices that match every given filter."""

@@ -94,6 +94,12 @@ async def test_agent_flow_over_mcp(app: FastAPI, fake_erp: FakeErp) -> None:
     ("tool", "args", "message"),
     [
         ("get_po", {"po_id": "PO-9"}, "404"),
+        (
+            "get_po",
+            {"po_id": "RE/1"},
+            "^ERP returned 404: purchase order RE/1 not found$",
+        ),
+        ("search_invoices", {"vendor_ref": "x" * 201}, "^1 validation error for call"),
         ("block_invoice", {"invoice_id": "INV-00001", "reason": ""}, "reason"),
         (
             "release_payment",
@@ -163,6 +169,29 @@ def test_exports(http: TestClient) -> None:
     assert pdf.headers["content-type"] == "application/pdf"
     assert pdf.content.startswith(b"%PDF")
     assert http.get("/audit/export", params={"format": "xml"}).status_code == 422
+
+
+def test_repeated_session_header_is_refused(
+    http: TestClient, fake_erp: FakeErp
+) -> None:
+    twice = [("X-Session-Id", "one"), ("x-session-id", "two")]
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "post_invoice", "arguments": {"invoice_id": "INV-00001"}},
+    }
+    accept = ("Accept", "application/json, text/event-stream")
+    for reply in (
+        http.get("/audit", headers=twice),
+        http.post("/mcp", json=request, headers=[*twice, accept]),
+    ):
+        assert reply.status_code == 400
+        assert "more than once" in reply.json()["detail"]
+    assert fake_erp.writes == []
+    once = http.post("/mcp", json=request, headers=[twice[0], accept])
+    assert once.status_code == 200
+    assert len(fake_erp.writes) == 1
 
 
 def test_unreadable_record_is_reported(

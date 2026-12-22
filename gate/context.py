@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from shared.contracts import (
@@ -19,6 +20,7 @@ from shared.contracts import (
     PurchaseOrder,
     ToolCall,
     Vendor,
+    utcnow,
 )
 
 BILLED = (InvoiceStatus.POSTED, InvoiceStatus.PAID)
@@ -30,6 +32,10 @@ class WriteContext:
 
     Built from the complete snapshot, so rules always see every related record.
     ``missing`` names lookups that found nothing, as ``kind:id``.
+
+    For a manual journal entry, ``named_invoices`` are mentioned by our own ID,
+    ``quoted_invoices`` only by the vendor's number, and ``lookalike_invoices`` have the
+    same net or gross amount.
     """
 
     call: ToolCall
@@ -39,7 +45,10 @@ class WriteContext:
     vendor: Vendor | None = None
     entry: JournalEntry | None = None
     receipts: list[GoodsReceipt] = field(default_factory=list)
+    today: date = field(default_factory=lambda: utcnow().date())
     named_invoices: list[Invoice] = field(default_factory=list)
+    quoted_invoices: list[Invoice] = field(default_factory=list)
+    lookalike_invoices: list[Invoice] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
 
     def arg(self, name: str) -> str | None:
@@ -111,9 +120,11 @@ class WriteContext:
         ]
 
 
-def build_context(call: ToolCall, erp: ErpSnapshot) -> WriteContext:
+def build_context(
+    call: ToolCall, erp: ErpSnapshot, today: date | None = None
+) -> WriteContext:
     """Look up every record ``call`` refers to, recording what is missing."""
-    ctx = WriteContext(call=call, erp=erp)
+    ctx = WriteContext(call=call, erp=erp, today=today or utcnow().date())
     invoices = {i.invoice_id: i for i in erp.invoices}
 
     if (entry_id := ctx.arg("entry_id")) is not None:
@@ -125,7 +136,20 @@ def build_context(call: ToolCall, erp: ErpSnapshot) -> WriteContext:
         ctx.invoice = _find(invoices, "invoice", invoice_id, ctx.missing)
     if call.tool == "create_journal_entry":
         text = f"{ctx.arg('reference') or ''} | {ctx.arg('description') or ''}"
-        ctx.named_invoices = invoices_named_in(text, erp.invoices)
+        ctx.named_invoices = [
+            i for i in erp.invoices if is_named_in(text, i.invoice_id)
+        ]
+        ctx.quoted_invoices = [
+            i
+            for i in erp.invoices
+            if i not in ctx.named_invoices and is_named_in(text, i.vendor_ref)
+        ]
+        total = journal_total(call)
+        ctx.lookalike_invoices = [
+            i
+            for i in erp.invoices
+            if total > 0 and total in (i.net_amount, i.gross_amount)
+        ]
 
     if ctx.invoice is not None and ctx.invoice.po_id is not None:
         po_id = ctx.invoice.po_id
@@ -180,14 +204,45 @@ def same_ref(a: str, b: str) -> bool:
     return ref_tokens(a) == ref_tokens(b) or compact_ref(a) == compact_ref(b)
 
 
+def near_ref(a: str, b: str) -> bool:
+    """Whether two references differ only by letters or by look-alike characters.
+
+    Catches a dropped prefix, an added suffix and ``O`` typed for ``0``. Different
+    digits are never near: ``RE-41`` and ``RE-42`` are ordinary consecutive numbers.
+    """
+    return bool(_digit_keys(a) & _digit_keys(b))
+
+
+def _digit_keys(ref: str) -> set[str]:
+    plain = unicodedata.normalize("NFKC", ref).casefold()
+    # Only letters next to a digit are read as digits, so words stay words.
+    mapped = re.sub(
+        r"(?<=\d)[oil]+|[oil]+(?=\d)",
+        lambda match: match[0].translate(_LOOKALIKES),
+        plain,
+    )
+    keys = set()
+    for text in (plain, mapped):
+        runs = re.findall(r"\d+", text)
+        keys |= {"".join(runs), "".join(run.lstrip("0") or "0" for run in runs)}
+    return keys - {""}
+
+
+_LOOKALIKES = str.maketrans("oil", "011")
+
+
 def normal_iban(iban: str) -> str:
     """Return an IBAN without spaces or other separators, in upper case."""
     return compact_ref(iban).upper()
 
 
 def normal_account(account: str) -> str:
-    """Return a GL account without padding: ``0000160000`` is ``160000``."""
-    return account.strip().lstrip("0")
+    """Return a GL account without padding or separators, or "" if it is not a number.
+
+    ``0000160000``, ``160 000`` and ``160.000`` are all ``160000``.
+    """
+    plain = compact_ref(account)
+    return plain.lstrip("0") if plain.isascii() and plain.isdigit() else ""
 
 
 def to_decimal(value: object) -> Decimal | None:
@@ -199,21 +254,40 @@ def to_decimal(value: object) -> Decimal | None:
     return number if number.is_finite() else None
 
 
-def invoices_named_in(text: str, invoices: Iterable[Invoice]) -> list[Invoice]:
-    """Return invoices whose ID or vendor reference appears in ``text``.
+def is_named_in(text: str, ref: str) -> bool:
+    """Whether a reference appears in ``text``, whose segments are split by ``|``.
 
     References made of a single run, such as ``4711``, are too short to be a reliable
     match inside free text and only count when they are the whole text of a segment.
     """
     segments = [ref_tokens(part) for part in text.split("|")]
     joined = " | ".join(f" {' '.join(tokens)} " for tokens in segments)
-    found = []
-    for invoice in invoices:
-        for ref in (invoice.invoice_id, invoice.vendor_ref):
-            tokens = ref_tokens(ref)
-            if tokens in segments or (
-                len(tokens) > 1 and f" {' '.join(tokens)} " in joined
-            ):
-                found.append(invoice)
-                break
-    return found
+    tokens = ref_tokens(ref)
+    return bool(tokens) and (
+        tokens in segments or (len(tokens) > 1 and f" {' '.join(tokens)} " in joined)
+    )
+
+
+# ---------------------------------------------------------------- Journal arguments
+
+
+def journal_lines(call: ToolCall) -> list[tuple[str, Decimal | None, Decimal | None]]:
+    """Return account, debit and credit of each proposed journal line."""
+    lines = call.args.get("lines")
+    return [
+        (
+            str(line.get("gl_account", "")),
+            to_decimal(line.get("debit", "0")),
+            to_decimal(line.get("credit", "0")),
+        )
+        for line in (lines if isinstance(lines, list) else [])
+        if isinstance(line, dict)
+    ]
+
+
+def journal_total(call: ToolCall) -> Decimal:
+    """Return the larger side of a proposed journal entry."""
+    zero = Decimal("0.00")
+    debit = sum((d or zero for _, d, _ in journal_lines(call)), zero)
+    credit = sum((c or zero for _, _, c in journal_lines(call)), zero)
+    return max(debit, credit)

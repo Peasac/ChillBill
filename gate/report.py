@@ -37,6 +37,9 @@ LIMITS = (
     "authenticate users."
 )
 
+MAX_REASONS = 8
+"""A table row must fit on one page, so longer lists end with a count."""
+
 CONTROL_MAP = (
     (
         "SOX Section 404 (internal control over financial reporting)",
@@ -135,7 +138,10 @@ def build_pdf(session_id: str, records: list[AuditRecord], chain: ChainStatus) -
 
 def _row(record: AuditRecord) -> list[Any]:
     args = ", ".join(f"{k}={_short(v)}" for k, v in record.call.args.items())
-    reasons = [_short(reason, 300) for reason in record.verdict.reasons]
+    reasons = [_short(reason, 300) for reason in record.verdict.reasons[:MAX_REASONS]]
+    left_out = len(record.verdict.reasons) - len(reasons)
+    if left_out:
+        reasons.append(f"... and {left_out} more reasons (see JSONL export)")
     return [
         record.seq,
         f"{record.timestamp:%Y-%m-%d %H:%M:%S}",
@@ -143,7 +149,7 @@ def _row(record: AuditRecord) -> list[Any]:
         f"{record.call.tool}({args})",
         f"{record.verdict.decision} / {record.status}\n{record.effect_class}",
         record.actor,
-        "\n".join([*reasons[:8], f"hash {record.hash}"]),
+        "\n".join([*reasons, f"hash {record.hash}"]),
     ]
 
 

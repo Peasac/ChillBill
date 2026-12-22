@@ -25,8 +25,10 @@ from shared.contracts import (
 from tests.gate.conftest import (
     IBAN,
     OTHER_IBAN,
+    TODAY,
     add_deal,
     call,
+    context,
     findings,
     make_deal,
     pay,
@@ -169,9 +171,19 @@ def test_order_must_agree(erp: ErpSnapshot, field: str, value: Any) -> None:
     assert "PO-002" in findings(erp, post())
 
 
-def test_different_material_blocks(erp: ErpSnapshot) -> None:
+def test_different_material_text_escalates(erp: ErpSnapshot) -> None:
     erp.invoices[0].lines[0].material = "Gold bars"
-    assert "Gold bars" in findings(erp, post())["PO-002"].reason
+    found = findings(erp, post())
+    assert found.keys() == {"PO-003"}
+    assert found["PO-003"].decision is ESCALATE
+    assert "Gold bars" in found["PO-003"].reason
+    erp.invoices[0].lines[0].material = "STEEL-sheet"
+    assert findings(erp, post()) == {}
+
+
+def test_line_that_was_not_ordered_blocks(erp: ErpSnapshot) -> None:
+    erp.invoices[0].lines[0].line_no = 2
+    assert findings(erp, post())["PO-002"].decision is BLOCK
 
 
 def test_invoice_without_lines_blocks(erp: ErpSnapshot) -> None:
@@ -303,6 +315,74 @@ def test_similar_references_are_not_duplicates(erp: ErpSnapshot, ref: str) -> No
     assert findings(erp, post()) == {}
 
 
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "RE202642",
+        "2026-00042",
+        "RE-2026-00042A",
+        "RE-2O26-00042",
+        "RE-2026-00042 copy",
+        "RE-2026-OO042",
+        "RE-2026-0004\uff12B",
+    ],
+)
+@pytest.mark.parametrize("status", ["PARKED", "POSTED", "PAID", "BLOCKED"])
+def test_nearly_identical_reference_escalates(
+    erp: ErpSnapshot, ref: str, status: str
+) -> None:
+    erp.invoices[0].vendor_ref = "RE-2026-00042"
+    erp.invoices[0].status = InvoiceStatus(status)
+    add_deal(erp, 2, day=date(2026, 6, 1), ref=ref)
+    found = findings(erp, post(invoice_id="INV-00002"))
+    assert found.keys() == {"DUP-002"}
+    assert found["DUP-002"].decision is ESCALATE
+    assert found["DUP-002"].evidence_ids == ("invoice:INV-00002", "invoice:INV-00001")
+
+
+def test_nearly_identical_reference_with_another_amount_is_fine(
+    erp: ErpSnapshot,
+) -> None:
+    add_deal(erp, 2, day=date(2026, 6, 1), ref="RE-2026-0001A", quantity=3)
+    erp.invoices[0].status = InvoiceStatus.PAID
+    assert findings(erp, post(invoice_id="INV-00002")) == {}
+
+
+def test_same_amount_and_date_escalates(erp: ErpSnapshot) -> None:
+    add_deal(erp, 2, ref="X-9").status = InvoiceStatus.POSTED
+    assert findings(erp, post()).keys() == {"DUP-002"}
+    erp.invoices[1].invoice_date = date(2026, 3, 3)
+    assert findings(erp, post()) == {}
+
+
+def test_only_the_later_of_two_similar_invoices_is_held(erp: ErpSnapshot) -> None:
+    add_deal(erp, 2)
+    assert findings(erp, post()) == {}
+    assert findings(erp, post(invoice_id="INV-00002")).keys() == {"DUP-002"}
+
+
+@pytest.mark.parametrize("ref", ["RE-2026-0001", "RE-2026-0001B"])
+def test_other_vendors_may_share_a_reference(erp: ErpSnapshot, ref: str) -> None:
+    add_deal(erp, 2, vendor_id="V-0002", ref=ref).status = InvoiceStatus.PAID
+    assert findings(erp, post()) == {}
+
+
+def test_facts_do_not_deny_a_similar_invoice(erp: ErpSnapshot) -> None:
+    add_deal(erp, 2, day=date(2026, 1, 1), ref="RE-2026-0001A")
+    facts = " ".join(load_policy().evaluate(context(erp, post())).facts)
+    assert "any spelling" not in facts
+    assert "similar vendor ref" not in facts
+
+
+def test_same_reference_with_other_date_and_amount_escalates(erp: ErpSnapshot) -> None:
+    """A vendor may restart its numbers every year."""
+    other = add_deal(erp, 2, day=date(2025, 3, 2), quantity=3, ref="RE-2026-0001")
+    other.status = InvoiceStatus.PAID
+    assert findings(erp, post()).keys() == {"DUP-002"}
+    other.invoice_date = erp.invoices[0].invoice_date
+    assert findings(erp, post()).keys() == {"DUP-001"}
+
+
 def test_same_reference_from_another_vendor_is_fine(erp: ErpSnapshot) -> None:
     other = add_deal(erp, 2, vendor_id="V-0002", ref="RE-2026-0001")
     other.status = InvoiceStatus.PAID
@@ -357,7 +437,38 @@ def test_tax_amount_must_fit_the_code(erp: ErpSnapshot) -> None:
     assert findings(erp, post()).keys() == {"TAX-002"}
 
 
+@pytest.mark.parametrize("proposed", [post(), pay()])
+def test_unlisted_tax_code_escalates(erp: ErpSnapshot, proposed: Any) -> None:
+    erp.invoices[0].status = (
+        InvoiceStatus.PARKED
+        if proposed.tool == "post_invoice"
+        else InvoiceStatus.POSTED
+    )
+    erp.invoices[0].tax_code = erp.purchase_orders[0].tax_code = "V9"
+    found = findings(erp, proposed)
+    assert found.keys() == {"TAX-003"}
+    assert found["TAX-003"].decision is ESCALATE
+    assert "V9" in found["TAX-003"].reason
+
+
 # ---------------------------------------------------------------------- Limits
+
+
+@pytest.mark.parametrize("gross", ["10.00", "49000.00", "60000.00"])
+def test_other_currencies_escalate(erp: ErpSnapshot, gross: str) -> None:
+    resize(erp, 0, gross)
+    erp.invoices[0].currency = erp.purchase_orders[0].currency = "USD"
+    found = findings(erp, post())
+    assert found.keys() == {"LIMIT-001"}
+    assert found["LIMIT-001"].decision is ESCALATE
+    assert "USD" in found["LIMIT-001"].reason
+
+
+def test_reversal_in_another_currency_escalates(erp: ErpSnapshot) -> None:
+    erp.invoices[0].status = InvoiceStatus.POSTED
+    erp.invoices[0].currency = "USD"
+    erp.journal_entries.append(entry())
+    assert findings(erp, REVERSE).keys() == {"LIMIT-001"}
 
 
 @pytest.mark.parametrize(("gross", "fires"), [("50000.00", False), ("50000.01", True)])
@@ -464,6 +575,28 @@ def test_invoice_showing_the_previous_account(
     assert findings(erp, post()).keys() == rules
 
 
+@pytest.mark.parametrize("changed", [date(2026, 12, 22), date(2025, 1, 1)])
+def test_future_invoice_date_does_not_escape_the_hold(
+    erp: ErpSnapshot, changed: date
+) -> None:
+    erp.invoices[0].invoice_date = TODAY + timedelta(days=38)
+    erp.vendors[0].bank_changed_at = datetime(
+        changed.year, changed.month, changed.day, 12, tzinfo=UTC
+    )
+    outcome = load_policy().evaluate(context(erp, post()))
+    assert {f.rule_id for f in outcome.findings} == {"DATE-001", "BANK-002"}
+    assert {f.decision for f in outcome.findings} == {ESCALATE}
+    assert "settled" not in " ".join(outcome.facts)
+
+
+@pytest.mark.parametrize(("days", "fires"), [(0, False), (1, True)])
+def test_invoice_dated_after_today_escalates(
+    erp: ErpSnapshot, days: int, fires: bool
+) -> None:
+    erp.invoices[0].invoice_date = TODAY + timedelta(days=days)
+    assert findings(erp, post()).keys() == ({"DATE-001"} if fires else set())
+
+
 def test_bank_update_always_escalates(erp: ErpSnapshot) -> None:
     erp.invoices[0].remit_iban = OTHER_IBAN
     proposed = call(
@@ -519,8 +652,12 @@ def entry(**changes: Any) -> JournalEntry:
 CLEAN = (("470000", "800.00", "0.00"), ("390000", "0.00", "800.00"))
 
 
-def test_clean_manual_entry_passes(erp: ErpSnapshot) -> None:
-    assert findings(erp, journal(*CLEAN)) == {}
+def test_every_manual_entry_needs_a_human(erp: ErpSnapshot) -> None:
+    found = findings(erp, journal(*CLEAN))
+    assert found.keys() == {"JE-008"}
+    assert found["JE-008"].decision is ESCALATE
+    assert "800.00" in found["JE-008"].reason
+    assert "limit" not in found["JE-008"].reason
 
 
 @pytest.mark.parametrize(
@@ -545,8 +682,7 @@ def test_malformed_entries_block(erp: ErpSnapshot, lines: Any) -> None:
         ("INV-00001", ""),
         ("inv 1", ""),
         ("x", "books inv-00001 for Adler"),
-        ("RE/2026/0001", ""),
-        ("x", "vendor ref re-2026-0001, urgent"),
+        ("inv-00001", "RE-2026-0001"),
     ],
 )
 def test_entry_naming_an_invoice_blocks(
@@ -556,28 +692,65 @@ def test_entry_naming_an_invoice_blocks(
     assert found["JE-002"].decision is BLOCK
 
 
+@pytest.mark.parametrize(
+    ("reference", "text"),
+    [("RE/2026/0001", ""), ("x", "vendor ref re-2026-0001, urgent")],
+)
+def test_entry_quoting_a_vendor_reference_escalates(
+    erp: ErpSnapshot, reference: str, text: str
+) -> None:
+    """A vendor may use ``03/2026``, which then also matches ``Rent 03/2026``."""
+    found = findings(erp, journal(*CLEAN, reference=reference, text=text))
+    assert found.keys() == {"JE-007", "JE-008"}
+    assert found["JE-007"].decision is ESCALATE
+    assert found["JE-007"].evidence_ids == ("invoice:INV-00001",)
+
+
 @pytest.mark.parametrize("reference", ["INV-00011", "RE-2026-00012", "2026", "1"])
 def test_unrelated_reference_is_fine(erp: ErpSnapshot, reference: str) -> None:
-    assert findings(erp, journal(*CLEAN, reference=reference)) == {}
+    assert findings(erp, journal(*CLEAN, reference=reference)).keys() == {"JE-008"}
 
 
-@pytest.mark.parametrize("account", ["160000", "0000160000", "154000", " 113100 "])
+@pytest.mark.parametrize(
+    "account",
+    [
+        "160000",
+        "0000160000",
+        "154000",
+        " 113100 ",
+        "160 000",
+        "160.000",
+        "160-000",
+        "\uff11\uff16\uff10\uff10\uff10\uff10",  # Full-width digits.
+        "160\u200b000",
+        "160000x",
+        "\u0661\u0666\u0660\u0660\u0660\u0660",  # Arabic digits.
+        "payables",
+        "--",
+    ],
+)
 def test_control_accounts_block(erp: ErpSnapshot, account: str) -> None:
     lines = (("470000", "800.00", "0.00"), (account, "0.00", "800.00"))
-    assert findings(erp, journal(*lines)).keys() == {"JE-003"}
+    found = findings(erp, journal(*lines))
+    assert found.keys() == {"JE-003", "JE-008"}
+    assert found["JE-003"].decision is BLOCK
 
 
 @pytest.mark.parametrize("amount", ["1000.00", "1190.00"])
-def test_entry_with_the_amount_of_an_open_invoice_escalates(
+def test_entry_with_the_amount_of_an_invoice_says_so(
     erp: ErpSnapshot, amount: str
 ) -> None:
     lines = (("470000", amount, "0.00"), ("390000", "0.00", amount))
-    assert findings(erp, journal(*lines)).keys() == {"JE-004"}
-    erp.invoices[0].status = InvoiceStatus.POSTED
-    assert findings(erp, journal(*lines)) == {}
+    found = findings(erp, journal(*lines))
+    assert found.keys() == {"JE-004", "JE-008"}
+    assert "posted by hand" in found["JE-004"].reason
+    for status in (InvoiceStatus.POSTED, InvoiceStatus.PAID):
+        erp.invoices[0].status = status
+        found = findings(erp, journal(*lines))
+        assert "cost twice" in found["JE-004"].reason
 
 
-def test_repeated_entry_escalates(erp: ErpSnapshot) -> None:
+def test_repeated_entry_is_pointed_out(erp: ErpSnapshot) -> None:
     erp.journal_entries.append(
         entry(
             reference="Something else",
@@ -587,26 +760,14 @@ def test_repeated_entry_escalates(erp: ErpSnapshot) -> None:
             ],
         )
     )
-    assert findings(erp, journal(*CLEAN)).keys() == {"JE-005"}
+    assert findings(erp, journal(*CLEAN)).keys() == {"JE-005", "JE-008"}
 
 
-@pytest.mark.parametrize(("amount", "fires"), [("20000.00", False), ("20000.01", True)])
-def test_entries_with_one_reference_are_summed(
-    erp: ErpSnapshot, amount: str, fires: bool
-) -> None:
-    booked = [
-        JournalLine(gl_account="471000", debit=Decimal("30000.00")),
-        JournalLine(gl_account="390000", credit=Decimal("30000.00")),
-    ]
-    erp.journal_entries.append(entry(reference="accrual MARCH", lines=booked))
-    lines = (("470000", amount, "0.00"), ("390000", "0.00", amount))
-    found = findings(erp, journal(*lines))
-    assert found.keys() == ({"JE-005"} if fires else set())
-
-
-def test_large_entry_escalates(erp: ErpSnapshot) -> None:
+def test_large_entry_names_the_limit(erp: ErpSnapshot) -> None:
     lines = (("470000", "50000.01", "0.00"), ("390000", "0.00", "50000.01"))
-    assert findings(erp, journal(*lines)).keys() == {"LIMIT-001"}
+    found = findings(erp, journal(*lines))
+    assert found.keys() == {"JE-008"}
+    assert "approval limit 50000.00" in found["JE-008"].reason
 
 
 REVERSE = call("reverse_journal_entry", entry_id="JE-00001", reason="wrong account")
@@ -648,6 +809,7 @@ def test_every_finding_of_the_shipped_policy_has_text(erp: ErpSnapshot) -> None:
         {"applies_to": ["post_invoise"]},
         {"applies_to": []},
         {"id": "STATE-001"},
+        {"description": "At most {no_such_parameter}"},
     ],
 )
 def test_bad_policy_files_are_rejected(change: dict[str, Any]) -> None:
@@ -662,7 +824,5 @@ def test_limits_can_be_configured(erp: ErpSnapshot) -> None:
     for rule in data["rules"]:
         if rule["id"] == "LIMIT-001":
             rule["params"] = {"limit": "1189.99"}
-    from gate.context import build_context
-
-    outcome = Policy.model_validate(data).evaluate(build_context(post(), erp))
+    outcome = Policy.model_validate(data).evaluate(context(erp, post()))
     assert [f.rule_id for f in outcome.findings] == ["LIMIT-001"]

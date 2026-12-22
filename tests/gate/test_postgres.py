@@ -74,3 +74,17 @@ def test_two_gates_approve_once(postgres: Engine, fake_erp: FakeErp) -> None:
     with ThreadPoolExecutor(8) as pool:
         assert sum(pool.map(attempt, range(8))) == 1
     assert len(fake_erp.writes) == 1
+
+
+def test_identical_holds_share_one_approval(
+    postgres: Engine, fake_erp: FakeErp
+) -> None:
+    gates = [Gate(postgres, fake_erp.adapter()) for _ in range(2)]
+    fake_erp.state().invoices[0].status = InvoiceStatus.POSTED
+
+    def attempt(number: int) -> str | None:
+        return gates[number % 2].write(pay(), GateMode.RULES_ONLY).approval_id
+
+    with ThreadPoolExecutor(8) as pool:
+        assert len(set(pool.map(attempt, range(16)))) == 1
+    assert len(gates[0].list_approvals("default")) == 1

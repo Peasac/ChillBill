@@ -96,6 +96,13 @@ class AuditLog:
         )
         return AuditRecord.model_validate(body)
 
+    def lock(self, conn: Connection, session_id: str) -> None:
+        """Keep other transactions of this session out until ``conn`` commits.
+
+        Works across processes: a row lock on Postgres, the write lock on SQLite.
+        """
+        _lock_head(conn, session_id)
+
     def records(
         self, session_id: str, after_seq: int = 0, limit: int | None = None
     ) -> list[AuditRecord]:

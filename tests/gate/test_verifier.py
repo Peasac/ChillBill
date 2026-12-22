@@ -46,12 +46,15 @@ def run(
     llm: FakeLLM,
     mode: GateMode = FULL,
     proposed: ToolCall | None = None,
-    policy: LlmPolicy | None = None,
+    llm_policy: LlmPolicy | None = None,
 ) -> Verification:
     proposed = proposed or post()
     ctx = context(erp, proposed)
-    outcome = load_policy().evaluate(ctx)
-    verifier = Verifier(policy or load_policy().llm, lambda role: llm)
+    policy = load_policy()
+    outcome = policy.evaluate(ctx)
+    if llm_policy is not None:
+        policy.llm = llm_policy
+    verifier = Verifier(policy, lambda role: llm)
     bundle = collect(ctx).bundle
     return verifier.verify(proposed, EffectClass.COMPENSATABLE, bundle, outcome, mode)
 
@@ -79,7 +82,7 @@ def test_a_lone_llm_objection_escalates(erp: ErpSnapshot, decision: str) -> None
 
 def test_objections_can_be_configured_to_block(erp: ErpSnapshot) -> None:
     policy = LlmPolicy(objection_decision=Decision.BLOCK)
-    verdict, _ = run(erp, FakeLLM([review("ESCALATE")]), policy=policy)
+    verdict, _ = run(erp, FakeLLM([review("ESCALATE")]), llm_policy=policy)
     assert verdict.decision is Decision.BLOCK
 
 
@@ -99,6 +102,8 @@ def test_llm_cannot_loosen_a_rule(erp: ErpSnapshot) -> None:
         [RuntimeError("bug")],
         ["not json"] * 3,
         ['{"decision": "ALLOW"}'] * 3,
+        [ALLOW.replace("Records", "\\ud800")] * 3,
+        [ALLOW.replace("[]", '["\\udfff"]')] * 3,
     ],
 )
 @pytest.mark.parametrize("mode", [FULL, JUDGE])
@@ -109,6 +114,8 @@ def test_llm_failure_escalates(
     assert verdict.decision is Decision.ESCALATE
     assert verdict.rule_ids == ["LLM-UNAVAILABLE"]
     assert trace["status"] == "failed"
+    json.dumps(trace, ensure_ascii=False).encode()
+    verdict.model_dump_json()
 
 
 def test_missing_llm_configuration_escalates(erp: ErpSnapshot) -> None:
@@ -116,7 +123,7 @@ def test_missing_llm_configuration_escalates(erp: ErpSnapshot) -> None:
         raise LLMError("VERIFIER_MODEL is not set")
 
     ctx = context(erp, post())
-    verdict, _ = Verifier(LlmPolicy(), no_client).verify(
+    verdict, _ = Verifier(load_policy(), no_client).verify(
         post(),
         EffectClass.COMPENSATABLE,
         collect(ctx).bundle,
@@ -218,6 +225,44 @@ def test_judge_sees_only_the_first_tokens(
     assert '"tool":"post_invoice"' in prompt(llm)
 
 
+def test_both_llm_modes_get_the_same_policy_from_the_file(
+    erp: ErpSnapshot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_TRUNCATE_TOKENS", "50")
+    prompts = {}
+    for mode in (FULL, JUDGE):
+        llm = FakeLLM([ALLOW])
+        run(erp, llm, mode)
+        prompts[mode] = llm.requests[0][0].content
+    policy = load_policy().text("post_invoice")
+    assert "at most 2.0%" in policy
+    assert "above 50000.00 EUR" in policy
+    assert "within 7 days" in policy
+    assert "up to 30 days" in policy
+    shared = prompts[FULL].split(policy)[0]
+    assert "This is the normal case" not in shared
+    assert all(text.startswith(shared + policy) for text in prompts.values())
+    assert "first 200 of" in prompts[JUDGE]
+    assert "cut off" not in prompts[FULL]
+
+
+def test_policy_text_follows_changed_values() -> None:
+    policy = load_policy()
+    for rule in policy.rules:
+        if rule.id == "PRICE-001":
+            rule.params = {"tolerance_pct": "7.5"}
+    assert "at most 7.5%" in policy.text("post_invoice")
+
+
+def test_judge_is_not_told_of_a_cut_that_did_not_happen(
+    erp: ErpSnapshot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_TRUNCATE_TOKENS", "100000")
+    llm = FakeLLM([ALLOW])
+    run(erp, llm, JUDGE)
+    assert "cut off" not in prompt(llm)
+
+
 # -------------------------------------------------------------- Rules, routing
 
 
@@ -298,6 +343,17 @@ def test_large_history_is_summarised_with_every_reference(erp: ErpSnapshot) -> N
     core = [item for item in evidence.bundle.items if not item.summarized]
     assert len(core) == 4
     assert collect(context(erp, post()), max_chars=5000) == evidence
+
+
+def test_cited_records_are_shown_in_full_and_tracked(erp: ErpSnapshot) -> None:
+    for number in range(2, 302):
+        add_deal(erp, number)
+    ctx = context(erp, post())
+    evidence = collect(ctx, max_chars=5000, cited={"invoice:INV-00200"})
+    shown = {i.evidence_id for i in evidence.bundle.items if not i.summarized}
+    assert "invoice:INV-00200" in shown
+    assert "invoice:INV-00200" in evidence.core
+    assert len(evidence.bundle.items[-1].full_refs) == 299
 
 
 def test_core_records_are_never_shortened(erp: ErpSnapshot) -> None:

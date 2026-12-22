@@ -2,6 +2,7 @@
 
 Order of events for every write:
 
+0. BLOCK at once if the tool does not accept the arguments.
 1. Collect evidence, run the rules, ask the LLM, route. Any failure means ESCALATE.
 2. ALLOW: take the session lock, read the evidence again, and start over if it changed
    while the LLM was thinking. Then record the decision, and only then call the ERP.
@@ -18,11 +19,14 @@ import statistics
 import threading
 import time
 import uuid
+from collections.abc import Callable, Collection
+from datetime import date
 from typing import Any, NamedTuple
 
 from pydantic import Field
 from sqlalchemy import Connection, Engine, insert, select, update
 
+from gate.arguments import argument_problems
 from gate.audit import AuditLog
 from gate.classifier import (
     Classification,
@@ -30,7 +34,7 @@ from gate.classifier import (
     load_overrides,
     unknown_tool,
 )
-from gate.context import build_context
+from gate.context import WriteContext, build_context, normal_iban
 from gate.erp import Erp, ErpError
 from gate.evidence import Evidence, canonical_json, collect, sha256
 from gate.policy import Policy, PolicyOutcome, load_policy
@@ -57,8 +61,12 @@ from shared.llm import add_usage, get_client
 
 logger = logging.getLogger(__name__)
 
+ARGUMENTS_RULE = "ARGS-001"
 EVIDENCE_FAILED_RULE = "EVIDENCE-UNAVAILABLE"
 EVIDENCE_CHANGED_RULE = "EVIDENCE-CHANGED"
+RESUBMIT = "Please resubmit the request."
+"""Ends every refusal of an approved write that a new request can get past."""
+
 _ATTEMPTS = 2
 _LOCK_COUNT = 256
 
@@ -96,6 +104,7 @@ class Basis(Contract):
 
 
 class _Gathered(NamedTuple):
+    ctx: WriteContext
     evidence: Evidence
     outcome: PolicyOutcome
     basis: Basis
@@ -120,13 +129,15 @@ class Gate:
         policy: Policy | None = None,
         overrides: dict[str, EffectClass] | None = None,
         llm_factory: LlmFactory = get_client,
+        clock: Callable[[], date] = lambda: utcnow().date(),
     ) -> None:
         self.audit = AuditLog(engine)
         self._engine = engine
         self._erp = erp
         self._policy = policy or load_policy()
         self._overrides = load_overrides() if overrides is None else overrides
-        self._verifier = Verifier(self._policy.llm, llm_factory)
+        self._verifier = Verifier(self._policy, llm_factory)
+        self._clock = clock
         self._classifier: EffectClassifier | None = None
         self._locks = [threading.Lock() for _ in range(_LOCK_COUNT)]
 
@@ -145,6 +156,8 @@ class Gate:
     def write(self, call: ToolCall, mode: GateMode) -> GateResult:
         """Verify one write and act on the verdict."""
         started = time.perf_counter()
+        if problems := argument_problems(call):
+            return self._block(call, self._malformed(call, mode, problems), started)
         for _ in range(_ATTEMPTS):
             assessed = self._assess(call, mode)
             if assessed.verdict.decision is Decision.BLOCK:
@@ -180,28 +193,46 @@ class Gate:
 
     # --------------------------------------------------------------- Verification
 
-    def _gather(self, call: ToolCall, mode: GateMode) -> _Gathered:
-        ctx = build_context(call, self._erp.snapshot(call.session_id))
-        evidence = collect(ctx)
+    def _gather(
+        self, call: ToolCall, mode: GateMode, core: Collection[str] = ()
+    ) -> _Gathered:
+        """Collect evidence and run the rules.
+
+        ``core`` names records an earlier decision rested on, so that they are compared
+        even if no finding refers to them any more.
+        """
+        snapshot = self._erp.snapshot(call.session_id)
+        ctx = build_context(call, snapshot, self._clock())
         # The baseline mode must not benefit from the rules in any way.
         judge_only = mode is GateMode.LLM_JUDGE_TRUNCATED
         outcome = PolicyOutcome([], []) if judge_only else self._policy.evaluate(ctx)
+        cited = {i for finding in outcome.findings for i in finding.evidence_ids}
+        evidence = collect(ctx, cited=cited | set(core))
         basis = Basis(
             mode=mode,
             core=evidence.core,
             findings=[describe(finding) for finding in outcome.findings],
         )
-        return _Gathered(evidence, outcome, basis)
+        return _Gathered(ctx, evidence, outcome, basis)
+
+    def _malformed(
+        self, call: ToolCall, mode: GateMode, problems: list[str]
+    ) -> _Assessment:
+        classification = self.classify(call.tool)
+        verdict = Verdict(
+            decision=Decision.BLOCK,
+            reasons=[f"[{ARGUMENTS_RULE}] {problem}" for problem in problems],
+            confidence=1.0,
+            rule_ids=[ARGUMENTS_RULE],
+        )
+        detail = _base_detail(mode, classification)
+        detail["llm"] = {"status": "skipped", "why": "invalid arguments"}
+        basis = Basis(mode=mode)
+        return _Assessment(classification, verdict, EvidenceBundle(), basis, detail)
 
     def _assess(self, call: ToolCall, mode: GateMode) -> _Assessment:
         classification = self.classify(call.tool)
-        detail: dict[str, Any] = {
-            "mode": mode.value,
-            "classification": {
-                "source": classification.source,
-                "reason": classification.reason,
-            },
-        }
+        detail = _base_detail(mode, classification)
         try:
             gathered = self._gather(call, mode)
         except Exception as exc:
@@ -236,7 +267,7 @@ class Gate:
         """Execute an allowed write, or return None if its evidence changed."""
         with self._lock(call.session_id):
             try:
-                now = self._gather(call, assessed.basis.mode)
+                now = self._regather(call, assessed.basis)
             except Exception as exc:
                 logger.exception("evidence re-check failed for %s", call.tool)
                 failed = assessed._replace(verdict=_no_evidence(exc))
@@ -244,15 +275,18 @@ class Gate:
             if assessed.basis.changes(now.basis):
                 return None
             with self._engine.begin() as conn:
-                # The contract has no "allowed" status. EXECUTED here is the intent;
-                # the EXECUTION record that follows holds what really happened.
-                self._log_decision(conn, call, assessed, GateStatus.EXECUTED, started)
+                # The EXECUTION record that follows holds what really happened.
+                self._log_decision(conn, call, assessed, GateStatus.ALLOWED, started)
             effect = assessed.classification.effect_class
-            return self._execute(call, effect, assessed.verdict, actor=call.agent_id)
+            return self._execute(now.ctx, effect, assessed.verdict, actor=call.agent_id)
+
+    def _regather(self, call: ToolCall, basis: Basis) -> _Gathered:
+        """Collect the evidence again, to compare it with an earlier decision."""
+        return self._gather(call, basis.mode, basis.core or ())
 
     def _execute(
         self,
-        call: ToolCall,
+        ctx: WriteContext,
         effect: EffectClass,
         verdict: Verdict,
         *,
@@ -260,6 +294,8 @@ class Gate:
         approval_id: str | None = None,
     ) -> GateResult:
         """Call the ERP once and record the outcome. Needs the session lock."""
+        call = ctx.call
+        args, detail = _args_for_erp(ctx)
         result = GateResult(
             status=GateStatus.EXECUTED,
             effect_class=effect,
@@ -267,7 +303,7 @@ class Gate:
             approval_id=approval_id,
         )
         try:
-            result.result = self._erp.call(call.tool, call.args, call.session_id)
+            result.result = self._erp.call(call.tool, args, call.session_id)
         except Exception as exc:
             logger.warning("%s failed in the ERP: %s", call.tool, exc)
             result.status = GateStatus.FAILED
@@ -276,7 +312,7 @@ class Gate:
                 result.error += (
                     ". The write may have been applied: check the ERP before retrying."
                 )
-        self._log_execution(call, result, actor)
+        self._log_execution(call, result, actor, detail)
         return result
 
     def _block(
@@ -299,6 +335,8 @@ class Gate:
         basis = assessed.basis.model_dump_json()
         status = GateStatus.PENDING_APPROVAL
         with self._engine.begin() as conn:
+            # Without the lock, two identical writes could both find nothing waiting.
+            self.audit.lock(conn, call.session_id)
             waiting = conn.execute(
                 select(approvals.c.approval_id, approvals.c.basis).where(
                     approvals.c.session_id == call.session_id,
@@ -395,7 +433,8 @@ class Gate:
         actor = request.resolved_by or "unknown"
         refused: GateResult | None = None
         try:
-            changes = basis.changes(self._gather(request.call, basis.mode).basis)
+            now = self._regather(request.call, basis)
+            changes = basis.changes(now.basis)
         except Exception as exc:
             logger.exception("evidence re-check failed for %s", request.approval_id)
             refused = GateResult(
@@ -403,29 +442,36 @@ class Gate:
                 effect_class=request.effect_class,
                 verdict=_no_evidence(exc),
                 error=f"Not executed: the evidence could not be re-checked ({exc}). "
-                "Submit the write again.",
+                f"{RESUBMIT}",
                 approval_id=request.approval_id,
             )
         else:
             if changes:
+                seen = basis.core is not None
+                rule = EVIDENCE_CHANGED_RULE if seen else EVIDENCE_FAILED_RULE
+                why = (
+                    "the evidence changed after the decision"
+                    if seen
+                    else "this write was held without any evidence to review, so an "
+                    "approval cannot release it"
+                )
                 refused = GateResult(
                     status=GateStatus.BLOCKED,
                     effect_class=request.effect_class,
                     verdict=Verdict(
                         decision=Decision.BLOCK,
-                        reasons=[f"[{EVIDENCE_CHANGED_RULE}] {c}" for c in changes],
+                        reasons=[f"[{rule}] {c}" for c in changes] + [RESUBMIT],
                         confidence=1.0,
-                        rule_ids=[EVIDENCE_CHANGED_RULE],
+                        rule_ids=[rule],
                     ),
-                    error="Not executed: the evidence changed after the decision. "
-                    "Submit the write again.",
+                    error=f"Not executed: {why}. {RESUBMIT}",
                     approval_id=request.approval_id,
                 )
         if refused is not None:
             self._log_execution(request.call, refused, actor)
             return refused
         return self._execute(
-            request.call,
+            now.ctx,
             request.effect_class,
             _human_verdict(request, Decision.ALLOW),
             actor=actor,
@@ -513,7 +559,13 @@ class Gate:
             detail=assessed.detail | {"latency_ms": latency},
         )
 
-    def _log_execution(self, call: ToolCall, result: GateResult, actor: str) -> None:
+    def _log_execution(
+        self,
+        call: ToolCall,
+        result: GateResult,
+        actor: str,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
         """Record what happened. A failure here must not hide the ERP's answer."""
         try:
             with self._engine.begin() as conn:
@@ -529,6 +581,7 @@ class Gate:
                         "approval_id": result.approval_id,
                         "result": result.result,
                         "error": result.error,
+                        **(detail or {}),
                     },
                 )
         except Exception:
@@ -548,7 +601,8 @@ class Gate:
         usage = Usage()
         for record in self.audit.records(session_id):
             if record.event is AuditEvent.EXECUTION:
-                executions[record.status.value] += 1
+                status = record.status.value
+                executions[status] = executions.get(status, 0) + 1
             if record.event is not AuditEvent.DECISION:
                 continue
             decision = record.verdict.decision
@@ -593,6 +647,36 @@ def _latency(values: list[float]) -> dict[str, float]:
         "p95": ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))],
         "max": ordered[-1],
     }
+
+
+def _base_detail(mode: GateMode, classification: Classification) -> dict[str, Any]:
+    return {
+        "mode": mode.value,
+        "classification": {
+            "source": classification.source,
+            "reason": classification.reason,
+        },
+    }
+
+
+def _args_for_erp(ctx: WriteContext) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the arguments to send, and what to note about them in the audit log.
+
+    A payment goes out with the IBAN as the vendor master spells it, since the ERP
+    stores and pays what it is given.
+    """
+    args, iban = ctx.call.args, ctx.arg("iban")
+    if ctx.call.tool != "release_payment" or ctx.vendor is None or iban is None:
+        return args, {}
+    master = ctx.vendor.iban
+    if (
+        iban == master
+        or not normal_iban(iban)
+        or normal_iban(iban) != normal_iban(master)
+    ):
+        return args, {}
+    note = {"requested": iban, "sent": master, "why": "spelling of the vendor master"}
+    return {**args, "iban": master}, {"iban_normalised": note}
 
 
 def _no_evidence(exc: Exception) -> Verdict:

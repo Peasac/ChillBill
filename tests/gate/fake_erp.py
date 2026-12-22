@@ -44,6 +44,15 @@ ROUTES: dict[str, tuple[str, str]] = {
 }
 
 
+RETURNS = {
+    "post_invoice": "JournalEntry",
+    "create_journal_entry": "JournalEntry",
+    "reverse_journal_entry": "JournalEntry",
+    "release_payment": "Payment",
+}
+"""Response schemas; the other tools return the record in their path."""
+
+
 def openapi_document() -> dict[str, Any]:
     paths: dict[str, Any] = {}
     for name, (method, path) in ROUTES.items():
@@ -51,6 +60,10 @@ def openapi_document() -> dict[str, Any]:
         spec: dict[str, Any] = {"operationId": operation_id}
         if method != "GET":
             spec["requestBody"] = {}
+        if name in RETURNS:
+            schema = {"$ref": f"#/components/schemas/{RETURNS[name]}"}
+            content = {"application/json": {"schema": schema}}
+            spec["responses"] = {"200": {"content": content}}
         if name == "search_invoices":
             filters = ("vendor_id", "po_id", "vendor_ref", "status")
             spec["parameters"] = [{"name": n, "in": "query"} for n in filters]

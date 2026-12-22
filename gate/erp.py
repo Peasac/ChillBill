@@ -14,6 +14,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import ValidationError
 
+from gate.arguments import MAX_VALUE_LENGTH, is_valid_id, not_found, shorten
 from gate.openapi import Operation, parse_operations
 from shared.contracts import SESSION_HEADER, ErpSnapshot
 
@@ -46,7 +47,10 @@ class Erp(Protocol):
         ...
 
     def call(self, tool: str, args: dict[str, Any], session_id: str) -> dict[str, Any]:
-        """Run one tool. Never retried, so a write is sent at most once."""
+        """Run one tool. Never retried, so a write is sent at most once.
+
+        A malformed ID must not be sent. A read answers it with ``not_found``.
+        """
         ...
 
 
@@ -90,10 +94,15 @@ class HttpErp:
         path = operation.path
         for name in operation.path_params:
             value = str(rest.pop(name, ""))
-            if not value.strip() or "/" in value or "\\" in value or ".." in value:
-                raise ErpError(f"{name} {value!r} is not a valid ID")
+            if not is_valid_id(value):
+                if operation.method == "GET":
+                    raise ErpError(not_found(name, value))
+                raise ErpError(f"{name} {shorten(value, 60)!r} is not a valid ID")
             path = path.replace(f"{{{name}}}", quote(value, safe=""))
         query = {k: rest.pop(k) for k in list(rest) if k in operation.query_params}
+        for name, value in query.items():
+            if len(str(value)) > MAX_VALUE_LENGTH:
+                raise ErpError(f"{name} is longer than {MAX_VALUE_LENGTH} characters")
         if rest and not operation.has_body:
             raise ErpError(f"{tool} does not accept {', '.join(sorted(rest))}")
         return self._request(

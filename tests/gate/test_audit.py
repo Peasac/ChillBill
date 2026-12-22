@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import Engine, text
 
 from gate.audit import GENESIS, AuditLog, record_hash
-from gate.report import build_pdf
+from gate.report import _row, build_pdf
 from gate.storage import open_database
 from shared.contracts import (
     AuditEvent,
@@ -168,6 +168,19 @@ def test_pdf_handles_long_and_odd_text(engine: Engine, log: AuditLog) -> None:
     assert good.startswith(b"%PDF")
     broken = ChainStatus(valid=False, records=0, error="record 1: <gone>")
     assert build_pdf("s & <s>", [], broken).startswith(b"%PDF")
+
+
+@pytest.mark.parametrize(("count", "left_out"), [(8, None), (9, "1"), (20, "12")])
+def test_pdf_says_how_many_reasons_it_leaves_out(
+    log: AuditLog, count: int, left_out: str | None
+) -> None:
+    record = log.records("default")[0]
+    record.verdict.reasons = [f"reason {n}" for n in range(count)]
+    cell = _row(record)[-1]
+    assert "reason 7" in cell
+    assert ("more reasons" in cell) is (left_out is not None)
+    if left_out:
+        assert f"and {left_out} more reasons" in cell
 
 
 def test_in_memory_database_is_refused() -> None:

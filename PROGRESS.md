@@ -8,7 +8,7 @@
   - [x] `agents`: PASS after fix round 1 (2026-12-23)
   - [x] `tasks`: PASS after fix round 1 (2026-12-23)
   - [ ] `ui`: fix round 1 done, re-verification running
-  - [ ] `gate`: FAIL (8 major), fix round 1 running
+  - [ ] `gate`: fix round 1 done, re-verification running
   - [ ] `evals`: FAIL (3 major), fix round 1 running
 - [ ] Phase 3: integration and e2e
 - [ ] Phase 4: `make eval-small`

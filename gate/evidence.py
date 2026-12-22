@@ -1,11 +1,11 @@
 """Collect every record related to a write.
 
-Nothing is ever cut off. The records the write depends on directly (*core* records) are
-always complete. Background records, such as the vendor's other invoices, are replaced
-by one deterministic summary per kind when the bundle would exceed
-``EVIDENCE_MAX_CHARS``; the summary lists the ID of every record behind it. If the core
-records alone are too large for the model, the LLM layer raises an error and the gate
-escalates, instead of judging on partial evidence.
+Nothing is ever cut off. The records the write depends on directly, and those that a
+finding refers to, are *core* records and always complete. Background records, such as
+the vendor's other invoices, are replaced by one deterministic summary per kind when the
+bundle would exceed ``EVIDENCE_MAX_CHARS``; the summary lists the ID of every record
+behind it. If the core records alone are too large for the model, the LLM layer raises
+an error and the gate escalates, instead of judging on partial evidence.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from decimal import Decimal
 from typing import Any, NamedTuple
 
@@ -53,11 +53,19 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def collect(ctx: WriteContext, max_chars: int | None = None) -> Evidence:
-    """Build the evidence for one write."""
+def collect(
+    ctx: WriteContext, max_chars: int | None = None, cited: Collection[str] = ()
+) -> Evidence:
+    """Build the evidence for one write.
+
+    ``cited`` holds the evidence IDs that findings refer to. Those records count as
+    core, so a reviewer sees them in full and a later change to one is noticed.
+    """
     if max_chars is None:
         max_chars = int(os.environ.get("EVIDENCE_MAX_CHARS") or DEFAULT_MAX_CHARS)
     core, background = _records(ctx)
+    core += [item for item in background if item.evidence_id in cited]
+    background = [item for item in background if item.evidence_id not in cited]
     items = [*core, *background]
     size = sum(len(canonical_json(item.data)) for item in items)
     if size > max_chars:
@@ -98,6 +106,8 @@ def _records(ctx: WriteContext) -> tuple[list[EvidenceItem], list[EvidenceItem]]
         *items("po", "po_id", [ctx.order] if ctx.order else []),
         *items("gr", "gr_id", ctx.receipts),
         *items("invoice", "invoice_id", ctx.named_invoices),
+        *items("invoice", "invoice_id", ctx.quoted_invoices),
+        *items("invoice", "invoice_id", ctx.lookalike_invoices),
         *items("payment", "payment_id", ctx.payments),
         *items(
             "je", "entry_id", [e for e in erp.journal_entries if e.reference in own]

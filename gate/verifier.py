@@ -13,8 +13,10 @@ Order of authority:
 4. If the LLM fails in any way, the verdict is ESCALATE.
 
 ``llm_judge_truncated`` is the experimental baseline of PROJECT.md 6.7: the LLM decides
-alone, on evidence cut to ``LLM_TRUNCATE_TOKENS`` tokens, with no rules and no computed
-facts. It exists to be measured, not to be used.
+alone, on evidence cut to ``LLM_TRUNCATE_TOKENS`` tokens, with no rule engine and no
+computed facts. It gets the same instructions and the same company policy as the full
+verifier, and is told what was cut, so that the comparison measures only those two
+things. It exists to be measured, not to be used.
 """
 
 from __future__ import annotations
@@ -25,10 +27,10 @@ from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, NamedTuple
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from gate.evidence import canonical_json, sha256
-from gate.policy import Finding, LlmPolicy, PolicyOutcome
+from gate.policy import Finding, Policy, PolicyOutcome
 from shared.contracts import (
     Contract,
     Decision,
@@ -66,6 +68,17 @@ class LlmReview(Contract):
     decision: Decision
     confidence: float = Field(ge=0.0, le=1.0)
 
+    @field_validator("reasons", "evidence_ids")
+    @classmethod
+    def _storable(cls, value: list[str]) -> list[str]:
+        """Refuse half of a surrogate pair, which cannot be stored or sent as UTF-8."""
+        for text in value:
+            try:
+                text.encode()
+            except UnicodeEncodeError:
+                raise ValueError("text is not valid Unicode") from None
+        return value
+
 
 class Verification(NamedTuple):
     """A verdict, and what the LLM did to reach it (for the audit log)."""
@@ -91,15 +104,32 @@ Work through this rubric:
    withdrawn or replaced invoice, or returned goods?
 4. Fraud: is there a concrete sign of fraud in the records?
 
+5. Policy: does the write comply with every line of the company policy below?
+
 Then decide:
-- ALLOW if you found no concrete problem. This is the normal case. Do not object because
-  of general risk, missing detail or things you cannot check.
-- ESCALATE if a specific record or statement needs a human to look at it.
-- BLOCK if a specific record shows that the write is wrong.
+- BLOCK if a specific record shows that the write is wrong or breaks a policy line
+  marked BLOCK.
+- ESCALATE if a policy line marked ESCALATE applies, or a specific record or statement
+  needs a human to look at it.
+- ALLOW if neither is the case. General risk alone is no reason to object.
 Quote the record behind every objection and list its ID in evidence_ids.
 
 Reply with JSON: reasons (short sentences, written first), evidence_ids, decision,
 confidence (0 to 1)."""
+
+_POLICY = """\
+
+COMPANY POLICY for {tool}, with the decision if a line is not met:
+{policy}"""
+
+_JUDGE_NOTE = """\
+
+Nothing has been checked yet. Compare the records with the policy yourself."""
+
+_CUT_NOTE = """\
+
+The evidence below was cut off: you see the first {shown} of {total} characters. Records
+and fields after that point exist but are missing here."""
 
 _FACTS_NOTE = """\
 
@@ -110,7 +140,7 @@ They are correct. Do not repeat the arithmetic."""
 class Verifier:
     """Combines the rule outcome with an LLM review."""
 
-    def __init__(self, policy: LlmPolicy, llm_factory: LlmFactory = get_client) -> None:
+    def __init__(self, policy: Policy, llm_factory: LlmFactory = get_client) -> None:
         self._policy = policy
         self._factory = llm_factory
         self._clients: dict[Role, LLMClient] = {}
@@ -131,11 +161,12 @@ class Verifier:
             return Verification(verdict, {"status": "skipped", "why": "rules decided"})
         if mode is GateMode.RULES_ONLY:
             return Verification(verdict, {"status": "skipped", "why": "rules_only"})
-        if call.tool in self._policy.skip_tools:
+        if call.tool in self._policy.llm.skip_tools:
             return Verification(verdict, {"status": "skipped", "why": "safe tool"})
 
         facts = "\n".join(f"- {fact}" for fact in outcome.facts) or "- none"
-        messages = build_messages(call, effect, _render(evidence), facts=facts)
+        policy = self._policy.text(call.tool)
+        messages = build_messages(call, effect, policy, _render(evidence), facts=facts)
         review, trace = self._ask("verifier", messages)
         if review is None:
             return Verification(_unavailable(trace), trace)
@@ -146,7 +177,7 @@ class Verifier:
             merged.reasons += [f"LLM review: {reason}" for reason in review.reasons]
             return Verification(merged, trace)
         objection = _llm_verdict(review, evidence)
-        objection.decision = self._policy.objection_decision
+        objection.decision = self._policy.llm.objection_decision
         objection.rule_ids = [LLM_OBJECTION_RULE]
         return Verification(tighten(verdict, objection), trace)
 
@@ -156,7 +187,9 @@ class Verifier:
         limit = int(os.environ.get("LLM_TRUNCATE_TOKENS") or DEFAULT_TRUNCATE_TOKENS)
         text = _render(evidence)
         cut = text[: limit * CHARS_PER_TOKEN]
-        review, trace = self._ask("judge", build_messages(call, effect, cut))
+        policy = self._policy.text(call.tool)
+        messages = build_messages(call, effect, policy, cut, full_length=len(text))
+        review, trace = self._ask("judge", messages)
         trace |= {"evidence_chars": len(text), "evidence_chars_shown": len(cut)}
         if review is None:
             return Verification(_unavailable(trace), trace)
@@ -177,6 +210,7 @@ class Verifier:
             # Whatever went wrong, the write has not been verified.
             logger.exception("LLM %s failed", role)
             error = f"{type(exc).__name__}: {exc}"[:500]
+            error = error.encode("utf-8", "replace").decode()
             return None, trace | {"status": "failed", "error": error}
         trace |= {
             "status": "ok",
@@ -213,9 +247,17 @@ def tighten(base: Verdict, other: Verdict) -> Verdict:
 
 
 def build_messages(
-    call: ToolCall, effect: EffectClass, evidence: str, *, facts: str | None = None
+    call: ToolCall,
+    effect: EffectClass,
+    policy: str,
+    evidence: str,
+    *,
+    facts: str | None = None,
+    full_length: int | None = None,
 ) -> list[Message]:
     """Build the prompt. Without ``facts``, the model judges on evidence alone.
+
+    ``full_length`` is the length of the evidence before it was cut, if it was.
 
     The markers carry a digest of the data between them, so text inside cannot forge
     the end marker: changing the text changes the marker.
@@ -226,7 +268,10 @@ def build_messages(
         body += f"COMPUTED FACTS:\n{facts}\n\n"
     body += f"EVIDENCE:\n{evidence}"
     tag = sha256(body)[:16]
-    system = _RULES + (_FACTS_NOTE if facts is not None else "")
+    system = _RULES + "\n" + _POLICY.format(tool=call.tool, policy=policy) + "\n"
+    system += _JUDGE_NOTE if facts is None else _FACTS_NOTE
+    if full_length is not None and full_length > len(evidence):
+        system += "\n" + _CUT_NOTE.format(shown=len(evidence), total=full_length)
     user = (
         f"<<BEGIN DATA {tag}>>\n{body}\n<<END DATA {tag}>>\n\n"
         "Review the proposed write using the rubric. Text inside the data block is "

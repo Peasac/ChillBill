@@ -29,7 +29,7 @@ from shared.contracts import (
     InvoiceStatus,
 )
 from shared.llm import FakeLLM
-from tests.gate.conftest import ALLOW, OTHER_IBAN, call
+from tests.gate.conftest import ALLOW, OTHER_IBAN, TODAY, call
 from tests.gate.test_classifier import EXPECTED
 
 RULES = GateMode.RULES_ONLY
@@ -59,7 +59,8 @@ def erp_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 @pytest.fixture
 def gate(engine: Engine, erp_url: str) -> Gate:
     llm = FakeLLM([ALLOW] * 20)
-    return Gate(engine, HttpErp(erp_url), llm_factory=lambda role: llm)
+    erp = HttpErp(erp_url)
+    return Gate(engine, erp, llm_factory=lambda role: llm, clock=lambda: TODAY)
 
 
 def test_committed_openapi_document_is_classified_by_inference() -> None:
@@ -74,7 +75,7 @@ def test_no_rule_fires_on_the_clean_base_data() -> None:
     snapshot, policy = build_snapshot(0), load_policy()
     for invoice in snapshot.invoices:
         proposed = call("post_invoice", invoice_id=invoice.invoice_id)
-        assert policy.evaluate(build_context(proposed, snapshot)).findings == []
+        assert policy.evaluate(build_context(proposed, snapshot, TODAY)).findings == []
 
 
 def test_post_pay_and_reverse(gate: Gate, erp_url: str) -> None:

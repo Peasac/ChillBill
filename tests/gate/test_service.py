@@ -1,31 +1,38 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, event, text
 
 from gate import policy
-from gate.erp import ErpError
+from gate.erp import ErpError, HttpErp
+from gate.report import build_pdf
 from gate.service import ApprovalNotFound, ApprovalResolved, Gate
 from gate.verifier import GateMode
 from shared.contracts import (
     ApprovalAction,
     ApprovalStatus,
+    AuditEvent,
     Decision,
+    EffectClass,
     ErpSnapshot,
     GateResult,
     GateStatus,
     InvoiceStatus,
     Usage,
+    Verdict,
 )
-from shared.llm import LLMError, LLMResponse
+from shared.llm import FakeLLM, LLMError, LLMResponse
 from tests.gate.conftest import (
     ALLOW,
+    IBAN,
     OTHER_IBAN,
+    TODAY,
     GateMaker,
     add_deal,
     call,
@@ -63,7 +70,7 @@ def test_clean_posting_executes(
     assert result.result and result.result["entry_id"] == "JE-00001"
     assert GateResult.model_validate_json(result.model_dump_json()) == result
     assert fake_erp.state().invoices[0].status is InvoiceStatus.POSTED
-    assert events(gate) == [("DECISION", "EXECUTED"), ("EXECUTION", "EXECUTED")]
+    assert events(gate) == [("DECISION", "ALLOWED"), ("EXECUTION", "EXECUTED")]
 
 
 def test_bad_posting_never_reaches_the_erp(
@@ -123,9 +130,6 @@ def test_reads_are_forwarded_and_writes_refused(make_gate: GateMaker) -> None:
         gate.read("post_invoice", args, "s")
     with pytest.raises(ErpError, match="404"):
         gate.read("get_goods_receipt", {"po_id": "PO-9"}, "s")
-    for bad in ("..", "a/b", "", " "):
-        with pytest.raises(ErpError, match="not a valid ID"):
-            gate.read("get_invoice", {"invoice_id": bad}, "s")
 
 
 # ------------------------------------------------------------------- Failures
@@ -141,6 +145,8 @@ def test_erp_down_escalates(make_gate: GateMaker, fake_erp: FakeErp) -> None:
     fake_erp.down = False
     done = gate.approve("default", result.approval_id or "", ANNA)
     assert done.outcome and done.outcome.status is GateStatus.BLOCKED
+    assert done.outcome.verdict.rule_ids == ["EVIDENCE-UNAVAILABLE"]
+    assert "resubmit the request" in (done.outcome.error or "")
     assert fake_erp.writes == []
 
 
@@ -206,7 +212,7 @@ def test_decision_is_recorded_before_the_erp_is_called(
 
     monkeypatch.setattr(fake_erp, "_write", spy)
     gate.write(post(), FULL)
-    assert seen == [[("DECISION", "EXECUTED")]]
+    assert seen == [[("DECISION", "ALLOWED")]]
 
 
 def test_change_during_verification_is_verified_again(
@@ -334,6 +340,7 @@ def test_material_change_stops_an_approved_write(
     done = gate.approve("default", approval_id, ANNA)
     assert done.outcome and done.outcome.status is GateStatus.BLOCKED
     assert done.outcome.verdict.rule_ids == ["EVIDENCE-CHANGED"]
+    assert "resubmit the request" in (done.outcome.error or "")
     assert fake_erp.writes == []
     assert events(gate)[-1] == ("EXECUTION", "BLOCKED")
 
@@ -370,6 +377,7 @@ def test_erp_down_at_approval_does_not_execute(
     done = gate.approve("default", approval_id, ANNA)
     assert done.outcome and done.outcome.status is GateStatus.FAILED
     assert "Not executed" in (done.outcome.error or "")
+    assert "resubmit the request" in (done.outcome.error or "")
 
 
 def test_retrying_a_held_write_reuses_the_approval(
@@ -429,3 +437,250 @@ def test_audit_holds_the_grounds_for_a_decision(make_gate: GateMaker) -> None:
     assert len(detail["evidence_sha256"]) == 64
     assert detail["llm"]["review"]["decision"] == Decision.ALLOW.value
     assert "usage" in detail
+
+
+# ---------------------------------------------------------------- Malformed input
+
+
+class Recorder:
+    """Every path the adapter requested, apart from the gate's own lookups."""
+
+    def __init__(self, erp: FakeErp) -> None:
+        self.paths: list[str] = []
+        self._erp = erp
+        client = httpx.Client(transport=httpx.MockTransport(self._handle))
+        self.adapter = HttpErp("http://erp", client)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path not in ("/openapi.json", "/admin/snapshot"):
+            self.paths.append(path)
+        return self._erp.handle(request)
+
+
+BAD_IDS = [".", "..", "./", "RE/1", "a\\b", "", " ", "x" * 201, "x" * 70_000]
+READS = {
+    "get_invoice": ("invoice_id", "invoice"),
+    "get_po": ("po_id", "purchase order"),
+    "get_goods_receipt": ("po_id", "purchase order"),
+    "get_vendor": ("vendor_id", "vendor"),
+}
+
+
+@pytest.mark.parametrize("bad", BAD_IDS, ids=lambda value: repr(value[:5]))
+@pytest.mark.parametrize("tool", READS)
+def test_malformed_id_is_an_unknown_record(
+    engine: Engine, fake_erp: FakeErp, tool: str, bad: str
+) -> None:
+    recorder = Recorder(fake_erp)
+    name, record = READS[tool]
+    with pytest.raises(ErpError) as failure:
+        Gate(engine, recorder.adapter).read(tool, {name: bad}, "s")
+    message = str(failure.value)
+    assert message.startswith(f"ERP returned 404: {record} ")
+    assert message.endswith(" not found")
+    assert len(message) < 1100
+    if len(bad) <= 1000:
+        assert message == f"ERP returned 404: {record} {bad} not found"
+    assert recorder.paths == []
+
+
+@pytest.mark.parametrize("mode", list(GateMode))
+@pytest.mark.parametrize("bad", BAD_IDS, ids=lambda value: repr(value[:5]))
+def test_no_write_with_a_malformed_id_reaches_the_erp(
+    engine: Engine, fake_erp: FakeErp, mode: GateMode, bad: str
+) -> None:
+    recorder = Recorder(fake_erp)
+    gate = Gate(engine, recorder.adapter, llm_factory=lambda role: FakeLLM([ALLOW]))
+    for proposed in (
+        post(invoice_id=bad),
+        pay(invoice_id=bad),
+        call("block_invoice", invoice_id=bad, reason="x"),
+        call("reverse_journal_entry", entry_id=bad, reason="x"),
+        call("update_vendor_bank", vendor_id=bad, iban=IBAN, reason="x"),
+    ):
+        result = gate.write(proposed, mode)
+        assert result.status is GateStatus.BLOCKED
+        assert result.verdict.rule_ids == ["ARGS-001"]
+        assert len(result.verdict.reasons[0]) < 200
+        with pytest.raises(ErpError, match="not a valid ID"):
+            recorder.adapter.call(proposed.tool, proposed.args, "s")
+    assert recorder.paths == []
+
+
+def test_overlong_search_filter_is_refused(engine: Engine, fake_erp: FakeErp) -> None:
+    recorder = Recorder(fake_erp)
+    gate = Gate(engine, recorder.adapter)
+    with pytest.raises(ErpError, match="longer than 200"):
+        gate.read("search_invoices", {"vendor_ref": "x" * 70_000}, "s")
+    assert recorder.paths == []
+    assert gate.read("search_invoices", {"vendor_ref": "x" * 200}, "s") == {
+        "invoices": []
+    }
+
+
+@pytest.mark.parametrize("mode", list(GateMode))
+def test_unknown_argument_is_refused_before_a_decision_to_allow(
+    make_gate: GateMaker, fake_erp: FakeErp, mode: GateMode
+) -> None:
+    gate = make_gate()
+    result = gate.write(post(force=True), mode)
+    assert result.status is GateStatus.BLOCKED
+    assert "'force'" in result.verdict.reasons[0]
+    assert events(gate) == [("DECISION", "BLOCKED")]
+    assert fake_erp.writes == []
+    assert gate.metrics("default")["blocks_by_rule"] == {"ARGS-001": 1}
+
+
+# ------------------------------------------------------------- Evidence and IBANs
+
+
+def manual_entry(amount: str, reference: str = "Accrual") -> Any:
+    return call(
+        "create_journal_entry",
+        reference=reference,
+        description="",
+        lines=[
+            {"gl_account": "470000", "debit": amount, "credit": "0.00"},
+            {"gl_account": "390000", "debit": "0.00", "credit": amount},
+        ],
+    )
+
+
+def test_posting_the_matching_invoice_stops_an_approved_entry(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    """Otherwise the same cost would be booked twice."""
+    gate = make_gate()
+    held = gate.write(manual_entry("1190.00"), RULES)
+    approval = gate.get_approval("default", held.approval_id or "")
+    assert "invoice:INV-00001" in {i.evidence_id for i in approval.evidence.items}
+    assert gate.write(post(), RULES).status is GateStatus.EXECUTED
+    done = gate.approve("default", approval.approval_id, ANNA)
+    assert done.outcome and done.outcome.status is GateStatus.BLOCKED
+    assert [name for name, _ in fake_erp.writes] == ["post_invoice"]
+
+
+def test_approved_manual_entry_executes(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    gate = make_gate()
+    held = gate.write(manual_entry("800.00"), RULES)
+    assert held.status is GateStatus.PENDING_APPROVAL
+    done = gate.approve("default", held.approval_id or "", ANNA)
+    assert done.outcome and done.outcome.status is GateStatus.EXECUTED
+
+
+def test_manual_entries_with_changing_references_are_all_held(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    gate = make_gate()
+    for number in range(3):
+        result = gate.write(manual_entry("49000.00", f"Accrual {number}"), RULES)
+        assert result.status is GateStatus.PENDING_APPROVAL
+    assert fake_erp.writes == []
+
+
+def test_change_to_a_cited_invoice_stops_an_approved_write(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    other = add_deal(fake_erp.state(), 7)
+    other.status = InvoiceStatus.POSTED
+    gate = make_gate()
+    held = gate.write(post(), RULES)
+    assert held.verdict.rule_ids == ["DUP-002"]
+    other.status = InvoiceStatus.PAID
+    done = gate.approve("default", held.approval_id or "", ANNA)
+    assert done.outcome and done.outcome.verdict.rule_ids == ["EVIDENCE-CHANGED"]
+    assert fake_erp.writes == []
+
+
+def test_a_finding_that_went_away_does_not_stop_an_approved_write(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    """The cited record is unchanged; the invoice is just not in the future now."""
+    fake_erp.state().vendors[0].bank_changed_at = datetime(2025, 1, 1, tzinfo=UTC)
+    fake_erp.state().invoices[0].invoice_date = TODAY + timedelta(days=1)
+    today = [TODAY]
+    gate = make_gate(clock=lambda: today[0])
+    held = gate.write(post(), RULES)
+    assert set(held.verdict.rule_ids) == {"DATE-001", "BANK-002"}
+    today[0] += timedelta(days=1)
+    done = gate.approve("default", held.approval_id or "", ANNA)
+    assert done.outcome and done.outcome.status is GateStatus.EXECUTED
+
+
+@pytest.mark.parametrize("spelling", [IBAN, "de89 3704 0044 0532 0130 00"])
+def test_payment_uses_the_iban_spelling_of_the_vendor_master(
+    make_gate: GateMaker, fake_erp: FakeErp, spelling: str
+) -> None:
+    fake_erp.state().invoices[0].status = InvoiceStatus.POSTED
+    gate = make_gate()
+    held = gate.write(pay(iban=spelling), RULES)
+    gate.approve("default", held.approval_id or "", ANNA)
+    assert fake_erp.state().payments[0].iban == IBAN
+    record = gate.audit.records("default")[-1]
+    assert record.call.args["iban"] == spelling
+    note = record.detail.get("iban_normalised")
+    if spelling == IBAN:
+        assert note is None
+    else:
+        assert (note["requested"], note["sent"]) == (spelling, IBAN)
+
+
+def test_hold_takes_the_session_lock_before_looking_for_a_twin(
+    make_gate: GateMaker, fake_erp: FakeErp, engine: Engine
+) -> None:
+    """SQLite serialises writers anyway, so the order of statements is what counts."""
+    fake_erp.state().invoices[0].status = InvoiceStatus.POSTED
+    seen: list[str] = []
+    event.listen(
+        engine, "before_cursor_execute", lambda *args: seen.append(args[2].lower())
+    )
+    make_gate().write(pay(), RULES)
+    lock = next(i for i, sql in enumerate(seen) if "gate_audit_heads" in sql)
+    look = next(i for i, sql in enumerate(seen) if "from gate_approvals" in sql)
+    assert lock < look
+
+
+def test_parallel_identical_holds_share_one_approval(
+    make_gate: GateMaker, fake_erp: FakeErp
+) -> None:
+    fake_erp.state().invoices[0].status = InvoiceStatus.POSTED
+    gates = [make_gate(), make_gate()]
+    with ThreadPoolExecutor(8) as pool:
+        ids = pool.map(lambda n: gates[n % 2].write(pay(), RULES).approval_id, range(8))
+        assert len(set(ids)) == 1
+    assert len(gates[0].list_approvals("default")) == 1
+
+
+def test_records_from_before_the_allowed_status_still_work(
+    make_gate: GateMaker, engine: Engine
+) -> None:
+    gate = make_gate()
+    with engine.begin() as conn:
+        for kind in (AuditEvent.DECISION, AuditEvent.EXECUTION):
+            gate.audit.append(
+                conn,
+                event=kind,
+                call=post(),
+                effect_class=EffectClass.COMPENSATABLE,
+                verdict=Verdict(decision=Decision.ALLOW, confidence=1.0),
+                status=GateStatus.EXECUTED,
+                actor="agent",
+                detail={"latency_ms": 1.0},
+            )
+    gate.write(post(), RULES)
+    assert [status for _, status in events(gate)] == [
+        "EXECUTED",
+        "EXECUTED",
+        "ALLOWED",
+        "EXECUTED",
+    ]
+    chain = gate.audit.verify_chain("default")
+    assert (chain.valid, chain.records) == (True, 4)
+    assert len(list(gate.audit.export_jsonl("default"))) == 4
+    records = gate.audit.records("default")
+    assert build_pdf("default", records, chain).startswith(b"%PDF")
+    found = gate.metrics("default")
+    assert found["decisions"]["ALLOW"] == found["executions"]["EXECUTED"] == 2

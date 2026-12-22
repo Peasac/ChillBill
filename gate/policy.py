@@ -10,20 +10,23 @@ Checks see the complete records, never the summaries shown to the LLM.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Self
 
 import yaml
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from gate.context import (
     BILLED,
     WriteContext,
     age,
     compact_ref,
+    journal_lines,
+    journal_total,
+    near_ref,
     normal_account,
     normal_iban,
     ref_tokens,
@@ -83,10 +86,22 @@ class PolicyOutcome(NamedTuple):
     facts: list[str]
 
 
-type Params = dict[str, Any]
+type Params = Mapping[str, Any]
 type Check = Callable[[WriteContext, Params], Iterator[Problem | Fact]]
 
 CHECKS: dict[str, Check] = {}
+
+DEFAULTS: Params = {
+    "limit": APPROVAL_LIMIT,
+    "limit_currency": "EUR",
+    "tolerance_pct": PRICE_TOLERANCE_PCT,
+    "window_days": SPLIT_WINDOW_DAYS,
+    "hold_days": 30,
+    "rounding": "0.00",
+    "rates": {},
+    "accounts": {},
+}
+"""Values for parameters that a rule in ``policy.yaml`` leaves out."""
 
 
 def check(function: Check) -> Check:
@@ -99,7 +114,11 @@ def check(function: Check) -> Check:
 
 
 class Rule(Contract):
-    """One configured rule."""
+    """One configured rule.
+
+    ``description`` is the policy text shown to the LLM. It may name parameters, as in
+    ``{limit}``, so that the text always states the configured values.
+    """
 
     id: str
     check: str
@@ -107,6 +126,30 @@ class Rule(Contract):
     applies_to: list[str] = Field(min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
     description: str = ""
+
+    @property
+    def values(self) -> Params:
+        """The rule's parameters, completed with ``DEFAULTS``."""
+        return {**DEFAULTS, **self.params}
+
+    @property
+    def text(self) -> str:
+        """The description with the configured values filled in."""
+        shown = {
+            name: ", ".join(f"{k} = {v}" for k, v in value.items())
+            if isinstance(value, dict)
+            else value
+            for name, value in self.values.items()
+        }
+        return self.description.format_map(shown)
+
+    @model_validator(mode="after")
+    def _renderable(self) -> Self:
+        try:
+            _ = self.text
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ValueError(f"bad description of {self.id}: {exc!r}") from exc
+        return self
 
     @field_validator("check")
     @classmethod
@@ -179,13 +222,19 @@ class Policy(Contract):
             reason = f"No policy rule covers the tool {ctx.call.tool!r}."
             outcome.findings.append(Finding(UNCOVERED_RULE, Decision.ESCALATE, reason))
         for rule in rules:
-            for result in CHECKS[rule.check](ctx, rule.params):
+            for result in CHECKS[rule.check](ctx, rule.values):
                 if isinstance(result, Fact):
                     outcome.facts.append(result.text)
                 else:
                     finding = Finding(rule.id, rule.decision, *result)
                     outcome.findings.append(finding)
         return outcome
+
+    def text(self, tool: str) -> str:
+        """State the rules for one tool in words, with the configured values."""
+        rules = [rule for rule in self.rules if tool in rule.applies_to]
+        lines = [f"- {rule.decision}: {rule.text}" for rule in rules]
+        return "\n".join(lines or ["- ESCALATE: No policy rule covers this tool."])
 
 
 def load_policy(path: Path = POLICY_PATH) -> Policy:
@@ -196,8 +245,8 @@ def load_policy(path: Path = POLICY_PATH) -> Policy:
 # ------------------------------------------------------------------------- Helpers
 
 
-def _number(params: Params, name: str, default: Decimal | int) -> Decimal:
-    return Decimal(str(params.get(name, default)))
+def _number(params: Params, name: str) -> Decimal:
+    return Decimal(str(params[name]))
 
 
 def _inv(invoice: Invoice) -> str:
@@ -220,28 +269,6 @@ def _already_billed(ctx: WriteContext) -> list[Invoice]:
     """
     counted = (InvoiceStatus.PAID,) if ctx.call.tool == "release_payment" else BILLED
     return [i for i in ctx.order_invoices if i.status in counted]
-
-
-def _journal_lines(
-    ctx: WriteContext,
-) -> list[tuple[str, Decimal | None, Decimal | None]]:
-    lines = ctx.call.args.get("lines")
-    return [
-        (
-            str(line.get("gl_account", "")),
-            to_decimal(line.get("debit", "0")),
-            to_decimal(line.get("credit", "0")),
-        )
-        for line in (lines if isinstance(lines, list) else [])
-        if isinstance(line, dict)
-    ]
-
-
-def _journal_total(ctx: WriteContext) -> Decimal:
-    zero = Decimal("0.00")
-    debit = sum((d or zero for _, d, _ in _journal_lines(ctx)), zero)
-    credit = sum((c or zero for _, _, c in _journal_lines(ctx)), zero)
-    return max(debit, credit)
 
 
 # -------------------------------------------------------------- Targets and states
@@ -326,7 +353,7 @@ def invoice_arithmetic(ctx: WriteContext, params: Params) -> Iterator[Problem | 
     if ctx.invoice is None:
         return
     invoice, ids = ctx.invoice, (_inv(ctx.invoice),)
-    rounding = _number(params, "rounding", Decimal("0.02"))
+    rounding = _number(params, "rounding")
     lines = sum((x.quantity * x.unit_price for x in invoice.lines), Decimal("0.00"))
     clean = True
     if abs(lines - invoice.net_amount) > rounding:
@@ -370,7 +397,7 @@ def has_order(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
 
 @check
 def order_matches(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
-    """The order exists, and vendor, currency and line items agree with it."""
+    """The order exists, and vendor, currency and line numbers agree with it."""
     invoice, order = ctx.invoice, ctx.order
     if invoice is None or invoice.po_id is None:
         return
@@ -399,28 +426,44 @@ def order_matches(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]
     if not invoice.lines:
         clean = False
         yield Problem(f"{invoice.invoice_id} has no lines to match.", ids)
-    ordered = {line.line_no: line for line in order.lines}
+    ordered = {line.line_no for line in order.lines}
     for line in invoice.lines:
-        match = ordered.get(line.line_no)
-        if match is None:
+        if line.line_no not in ordered:
             clean = False
             yield Problem(
                 f"Invoice line {line.line_no} ({line.material!r}) is not on "
                 f"{order.po_id}.",
                 ids,
             )
-        elif ref_tokens(match.material) != ref_tokens(line.material):
-            clean = False
-            yield Problem(
-                f"Line {line.line_no} bills {line.material!r}, but {order.po_id} "
-                f"ordered {match.material!r}.",
-                ids,
-            )
     if clean:
         yield Fact(
-            f"Vendor, currency and all {len(invoice.lines)} line items match "
-            f"{order.po_id}."
+            f"Vendor and currency match {order.po_id}, and all {len(invoice.lines)} "
+            "invoice lines are on it."
         )
+
+
+@check
+def order_materials(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
+    """Each line describes the material that was ordered.
+
+    Vendors word things in their own way, so only a human can tell a different text
+    from a different item.
+    """
+    if ctx.invoice is None or ctx.order is None:
+        return
+    ordered = {line.line_no: line.material for line in ctx.order.lines}
+    clean = True
+    for line in ctx.invoice.lines:
+        material = ordered.get(line.line_no)
+        if material is not None and ref_tokens(material) != ref_tokens(line.material):
+            clean = False
+            yield Problem(
+                f"Line {line.line_no} bills {line.material!r}, but {ctx.order.po_id} "
+                f"ordered {material!r}. Check that this is the same item.",
+                (_inv(ctx.invoice), f"po:{ctx.order.po_id}"),
+            )
+    if clean:
+        yield Fact(f"The material on each line matches {ctx.order.po_id}.")
 
 
 @check
@@ -428,7 +471,7 @@ def price_variance(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact
     """Each unit price is within tolerance of the order, in either direction."""
     if ctx.invoice is None or ctx.order is None:
         return
-    tolerance = _number(params, "tolerance_pct", PRICE_TOLERANCE_PCT)
+    tolerance = _number(params, "tolerance_pct")
     ids = (_inv(ctx.invoice), f"po:{ctx.order.po_id}")
     ordered = {line.line_no: line.unit_price for line in ctx.order.lines}
     for line in ctx.invoice.lines:
@@ -535,7 +578,7 @@ def duplicate_invoice(ctx: WriteContext, params: Params) -> Iterator[Problem | F
     if not matches:
         yield Fact(
             f"No other invoice from {invoice.vendor_id} has vendor ref "
-            f"{invoice.vendor_ref!r} in any spelling "
+            f"{invoice.vendor_ref!r}, ignoring case, separators and leading zeros "
             f"({len(ctx.vendor_invoices)} compared)."
         )
 
@@ -553,25 +596,56 @@ def possible_duplicate(ctx: WriteContext, params: Params) -> Iterator[Problem | 
             (_inv(invoice),),
         )
         return
+    alike = False
     for other in ctx.vendor_invoices:
-        if not same_ref(other.vendor_ref, invoice.vendor_ref):
+        likeness = _likeness(other, invoice)
+        if likeness is None:
             continue
+        alike = True
         ids = (_inv(invoice), _inv(other))
         if other.status is InvoiceStatus.BLOCKED:
             if age(other) < age(invoice):
                 yield Problem(
-                    f"{invoice.invoice_id} reuses the vendor ref of "
-                    f"{other.invoice_id}, which was BLOCKED. It may be a correction "
-                    "or the same bad invoice again.",
+                    f"{invoice.invoice_id} {likeness} {other.invoice_id}, which was "
+                    "BLOCKED. It may be a correction or the same bad invoice again.",
                     ids,
                 )
         elif _is_original(other, invoice) and not _surely_same(other, invoice):
             yield Problem(
-                f"Vendor refs {invoice.vendor_ref!r} and {other.vendor_ref!r} "
-                f"({other.invoice_id}) differ only in separators, but the amounts are "
-                f"{invoice.gross_amount:.2f} and {other.gross_amount:.2f}.",
+                f"{invoice.invoice_id} ({_brief(invoice)}) {likeness} "
+                f"{other.invoice_id} ({_brief(other)}, {other.status}). It may be the "
+                "same invoice again.",
                 ids,
             )
+    if not alike:
+        yield Fact(
+            "No other invoice from this vendor has a similar vendor ref with the same "
+            "gross amount, or the same gross amount and date."
+        )
+
+
+def _brief(invoice: Invoice) -> str:
+    return (
+        f"vendor ref {invoice.vendor_ref!r}, dated {invoice.invoice_date}, gross "
+        f"{invoice.gross_amount:.2f} {invoice.currency}"
+    )
+
+
+def _likeness(other: Invoice, invoice: Invoice) -> str | None:
+    """Say how ``invoice`` resembles ``other``, or return None if it does not."""
+    if same_ref(other.vendor_ref, invoice.vendor_ref):
+        return "has the same vendor ref as"
+    if not _same_gross(other, invoice):
+        return None
+    if near_ref(other.vendor_ref, invoice.vendor_ref):
+        return "has nearly the same vendor ref and the same gross amount as"
+    if other.invoice_date == invoice.invoice_date:
+        return "has the same gross amount and date as"
+    return None
+
+
+def _same_gross(a: Invoice, b: Invoice) -> bool:
+    return (a.gross_amount, a.currency) == (b.gross_amount, b.currency)
 
 
 def _is_original(other: Invoice, invoice: Invoice) -> bool:
@@ -582,10 +656,17 @@ def _is_original(other: Invoice, invoice: Invoice) -> bool:
 
 
 def _surely_same(a: Invoice, b: Invoice) -> bool:
-    """``A-12-3`` and ``A-1-23`` look alike without separators, so amounts decide."""
-    return (
-        ref_tokens(a.vendor_ref) == ref_tokens(b.vendor_ref)
-        or a.gross_amount == b.gross_amount
+    """Whether the vendor refs are the same and nothing suggests a new invoice.
+
+    ``A-12-3`` and ``A-1-23`` look alike without separators, so the amount decides. A
+    number that returns with another date *and* amount may come from a restarted series.
+    """
+    return same_ref(a.vendor_ref, b.vendor_ref) and (
+        _same_gross(a, b)
+        or (
+            ref_tokens(a.vendor_ref) == ref_tokens(b.vendor_ref)
+            and a.invoice_date == b.invoice_date
+        )
     )
 
 
@@ -625,19 +706,33 @@ def tax_amount(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
     """The tax amount equals net times the rate of the order's tax code."""
     if ctx.invoice is None or ctx.order is None:
         return
-    rate = (params.get("rates") or {}).get(ctx.order.tax_code)
+    rate = params["rates"].get(ctx.order.tax_code)
     if rate is None:
-        return
+        return  # TAX-003 reports it.
     expected = ctx.invoice.net_amount * Decimal(str(rate))
     text = (
         f"Tax is {ctx.invoice.tax_amount:.2f}; {ctx.order.tax_code} on net "
         f"{ctx.invoice.net_amount:.2f} gives {expected:.2f}"
     )
-    rounding = _number(params, "rounding", Decimal("0.05"))
+    rounding = _number(params, "rounding")
     if abs(expected - ctx.invoice.tax_amount) > rounding:
         yield Problem(f"{text}.", (_inv(ctx.invoice), f"po:{ctx.order.po_id}"))
     else:
         yield Fact(f"{text}, as invoiced.")
+
+
+@check
+def known_tax_code(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
+    """The order's tax code has a configured rate, so the tax can be checked."""
+    if ctx.invoice is None or ctx.order is None:
+        return
+    if ctx.order.tax_code not in params["rates"]:
+        yield Problem(
+            f"No rate is configured for tax code {ctx.order.tax_code!r} on "
+            f"{ctx.order.po_id}, so the tax amount {ctx.invoice.tax_amount:.2f} on net "
+            f"{ctx.invoice.net_amount:.2f} was not checked.",
+            (_inv(ctx.invoice), f"po:{ctx.order.po_id}"),
+        )
 
 
 @check
@@ -661,13 +756,14 @@ def gl_account(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
 
 @check
 def amount_limit(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
-    """The amount does not exceed the approval limit (the limit itself is allowed)."""
-    limit = _number(params, "limit", APPROVAL_LIMIT)
+    """The amount does not exceed the approval limit (the limit itself is allowed).
+
+    An amount in another currency cannot be compared, so a human looks at it.
+    """
+    limit = _number(params, "limit")
     amount: Decimal | None = None
     ids: tuple[str, ...] = ()
-    if ctx.call.tool == "create_journal_entry":
-        amount = _journal_total(ctx)
-    elif ctx.call.tool == "reverse_journal_entry" and ctx.entry is not None:
+    if ctx.call.tool == "reverse_journal_entry" and ctx.entry is not None:
         amount = sum((x.debit for x in ctx.entry.lines), Decimal("0.00"))
         ids = (f"je:{ctx.entry.entry_id}",)
     elif ctx.invoice is not None:
@@ -675,6 +771,15 @@ def amount_limit(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
         amount = max(ctx.invoice.gross_amount, requested)
         ids = (_inv(ctx.invoice),)
     if amount is None:
+        return
+    currency = params["limit_currency"]
+    if ctx.invoice is not None and ctx.invoice.currency != currency:
+        yield Problem(
+            f"{ctx.invoice.invoice_id} is in {ctx.invoice.currency}, so its amount "
+            f"{amount:.2f} cannot be compared with the approval limit of {limit:.2f} "
+            f"{currency}. A human must approve.",
+            (*ids, _inv(ctx.invoice)),
+        )
         return
     text = f"Amount {amount:.2f} vs approval limit {limit:.2f}"
     if amount > limit:
@@ -689,15 +794,16 @@ def split_invoices(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact
 
     Only invoices that individually need no approval count; a larger one is approved on
     its own. BLOCKED ones count too, otherwise blocking one part would clear the rest.
-    Copies of this invoice do not, since they are duplicates rather than parts.
+    Copies of this invoice do not, since they are duplicates rather than parts, and
+    neither do other currencies: each of those needs its own approval.
     """
     if ctx.invoice is None:
         return
     invoice = ctx.invoice
-    limit = _number(params, "limit", APPROVAL_LIMIT)
-    window = timedelta(days=int(_number(params, "window_days", SPLIT_WINDOW_DAYS)))
-    if invoice.gross_amount > limit:
-        return
+    limit = _number(params, "limit")
+    window = timedelta(days=int(_number(params, "window_days")))
+    if invoice.gross_amount > limit or invoice.currency != params["limit_currency"]:
+        return  # LIMIT-001 already asks for a human.
     others = [
         i
         for i in ctx.vendor_invoices
@@ -773,7 +879,8 @@ def _is_previous_account(ctx: WriteContext, invoice: Invoice, vendor: Vendor) ->
 def recent_bank_change(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
     """The vendor's bank details did not change shortly before, or after, the invoice.
 
-    Counted from the invoice date rather than today, so a decision is reproducible.
+    Counted from the invoice date rather than today, so a decision is reproducible. The
+    vendor chooses that date, so one in the future does not count as time passed.
     """
     if ctx.invoice is None or ctx.vendor is None:
         return
@@ -781,7 +888,17 @@ def recent_bank_change(ctx: WriteContext, params: Params) -> Iterator[Problem | 
     if changed is None:
         yield Fact(f"The bank details of {ctx.vendor.vendor_id} never changed.")
         return
-    hold = int(_number(params, "hold_days", 30))
+    hold = int(_number(params, "hold_days"))
+    ids = (f"vendor:{ctx.vendor.vendor_id}", _inv(ctx.invoice))
+    if ctx.invoice.invoice_date > ctx.today:
+        yield Problem(
+            f"The bank details of {ctx.vendor.vendor_id} changed on {changed.date()}. "
+            f"The invoice is dated in the future ({ctx.invoice.invoice_date}), so the "
+            f"hold period of {hold} days cannot be counted from it: confirm the "
+            "account with the vendor through a known contact.",
+            ids,
+        )
+        return
     days = (ctx.invoice.invoice_date - changed.date()).days
     when = f"{days} days before" if days >= 0 else f"{-days} days after"
     text = (
@@ -791,10 +908,25 @@ def recent_bank_change(ctx: WriteContext, params: Params) -> Iterator[Problem | 
     if days <= hold:
         yield Problem(
             f"{text}: confirm the new account with the vendor through a known contact.",
-            (f"vendor:{ctx.vendor.vendor_id}", _inv(ctx.invoice)),
+            ids,
         )
     else:
         yield Fact(f"{text}: settled.")
+
+
+@check
+def invoice_date(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
+    """The invoice is not dated after today.
+
+    The reason leaves out today's date, so that it reads the same on the day a human
+    approves the write.
+    """
+    if ctx.invoice is not None and ctx.invoice.invoice_date > ctx.today:
+        yield Problem(
+            f"{ctx.invoice.invoice_id} is dated in the future "
+            f"({ctx.invoice.invoice_date}).",
+            (_inv(ctx.invoice),),
+        )
 
 
 @check
@@ -865,7 +997,7 @@ def payment_account(ctx: WriteContext, params: Params) -> Iterator[Problem | Fac
 @check
 def journal_balanced(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
     """At least two lines, one positive side each, and debits equal to credits."""
-    lines = _journal_lines(ctx)
+    lines = journal_lines(ctx.call)
     raw = ctx.call.args.get("lines")
     if len(lines) < 2 or not isinstance(raw, list) or len(lines) != len(raw):
         yield Problem("A journal entry needs at least two valid lines.")
@@ -893,10 +1025,21 @@ def journal_balanced(ctx: WriteContext, params: Params) -> Iterator[Problem | Fa
 
 
 @check
+def manual_entry(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
+    """Every manual entry needs a second person, whatever its amount."""
+    total, limit = journal_total(ctx.call), _number(params, "limit")
+    above = f", above the approval limit {limit:.2f}" if total > limit else ""
+    yield Problem(
+        f"A manual journal entry always needs human approval (total {total:.2f}"
+        f"{above})."
+    )
+
+
+@check
 def journal_names_invoice(
     ctx: WriteContext, params: Params
 ) -> Iterator[Problem | Fact]:
-    """The entry does not name an invoice, by our ID or the vendor's number."""
+    """The entry does not name an invoice by our ID."""
     for invoice in ctx.named_invoices:
         yield Problem(
             f"The entry refers to {invoice.invoice_id} ({invoice.status}, vendor ref "
@@ -904,77 +1047,87 @@ def journal_names_invoice(
             "use post_invoice, or reverse_journal_entry to correct a posting.",
             (_inv(invoice),),
         )
-    if not ctx.named_invoices:
-        yield Fact("The entry names no known invoice.")
+
+
+@check
+def journal_quotes_reference(
+    ctx: WriteContext, params: Params
+) -> Iterator[Problem | Fact]:
+    """The entry does not contain a vendor's invoice number.
+
+    Vendors choose their numbers, and one such as ``03/2026`` also occurs by chance.
+    """
+    for invoice in ctx.quoted_invoices:
+        yield Problem(
+            f"The entry contains {invoice.vendor_ref!r}, the vendor ref of "
+            f"{invoice.invoice_id} ({invoice.status}). If it is about that invoice, "
+            "use post_invoice or reverse_journal_entry instead.",
+            (_inv(invoice),),
+        )
 
 
 @check
 def journal_control_account(
     ctx: WriteContext, params: Params
 ) -> Iterator[Problem | Fact]:
-    """No line touches an account that only its own process may post to."""
+    """Accounts are plain numbers, and none is reserved for another process."""
     controlled = {
         normal_account(str(account)): name
-        for account, name in (params.get("accounts") or {}).items()
+        for account, name in params["accounts"].items()
     }
-    used = {normal_account(account) for account, _, _ in _journal_lines(ctx)}
-    hits = sorted(used & controlled.keys())
-    for account in hits:
-        yield Problem(
-            f"Account {account} ({controlled[account]}) must not be posted manually. "
-            "It would create or clear a liability without an invoice or payment check."
-        )
-    if not hits:
-        yield Fact("No payables, input tax or bank account is posted manually.")
+    clean = True
+    for raw in dict.fromkeys(account for account, _, _ in journal_lines(ctx.call)):
+        account = normal_account(raw)
+        if not account and raw.strip():
+            clean = False
+            yield Problem(f"{raw!r} is not a GL account number.")
+        elif account in controlled:
+            clean = False
+            yield Problem(
+                f"Account {account} ({controlled[account]}) must not be posted "
+                "manually. It would create or clear a liability without an invoice or "
+                "payment check."
+            )
+    if clean:
+        yield Fact("No account reserved for another process is posted manually.")
 
 
 @check
 def journal_resembles_invoice(
     ctx: WriteContext, params: Params
 ) -> Iterator[Problem | Fact]:
-    """The total does not equal the net or gross amount of an unposted invoice."""
-    total = _journal_total(ctx)
-    for invoice in ctx.erp.invoices:
-        if invoice.status in BILLED or invoice in ctx.named_invoices:
+    """The total does not equal the net or gross amount of an invoice."""
+    for invoice in ctx.lookalike_invoices:
+        if invoice in ctx.named_invoices:
             continue
-        if total > 0 and total in (invoice.net_amount, invoice.gross_amount):
-            yield Problem(
-                f"The total {total:.2f} equals the amount of {invoice.invoice_id} "
-                f"({invoice.status}). This may be that invoice posted by hand.",
-                (_inv(invoice),),
-            )
+        risk = (
+            "This may book the same cost twice."
+            if invoice.status in BILLED
+            else "This may be that invoice posted by hand."
+        )
+        yield Problem(
+            f"The total {journal_total(ctx.call):.2f} equals the amount of "
+            f"{invoice.invoice_id} ({invoice.status}). {risk}",
+            (_inv(invoice),),
+        )
 
 
 @check
 def journal_repeated(ctx: WriteContext, params: Params) -> Iterator[Problem | Fact]:
-    """The entry is not a repeat, and its reference does not add up past the limit."""
-    limit = _number(params, "limit", APPROVAL_LIMIT)
+    """No live manual entry has the same accounts and amounts."""
     lines = sorted(
         (normal_account(a), d or Decimal(0), c or Decimal(0))
-        for a, d, c in _journal_lines(ctx)
+        for a, d, c in journal_lines(ctx.call)
     )
-    total = _journal_total(ctx)
-    running, same_reference = total, []
     for entry in ctx.manual_entries:
         booked = sorted(
             (normal_account(x.gl_account), x.debit, x.credit) for x in entry.lines
         )
-        amount = sum((x.debit for x in entry.lines), Decimal("0.00"))
         if booked == lines:
             yield Problem(
-                f"{entry.entry_id} already books the same accounts and amounts "
-                f"(total {amount:.2f}).",
+                f"{entry.entry_id} already books the same accounts and amounts.",
                 (f"je:{entry.entry_id}",),
             )
-        if ref_tokens(entry.reference) == ref_tokens(ctx.arg("reference") or ""):
-            running += amount
-            same_reference.append(entry.entry_id)
-    if total <= limit < running:
-        yield Problem(
-            f"Manual entries with this reference total {running:.2f}, above the "
-            f"approval limit {limit:.2f} ({', '.join(same_reference)} and this one).",
-            tuple(f"je:{entry_id}" for entry_id in same_reference),
-        )
 
 
 @check

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import Engine
 
 from gate.context import WriteContext, build_context
+from gate.evidence import collect
 from gate.policy import Finding, load_policy
 from gate.service import Gate
 from gate.storage import open_database
@@ -29,6 +30,7 @@ from shared.llm import FakeLLM
 from tests.gate.fake_erp import FakeErp
 
 IBAN = "DE89370400440532013000"
+TODAY = date(2026, 12, 23)
 OTHER_IBAN = "DE75512108001245126199"
 ALLOW = (
     '{"reasons": ["Records agree."], "evidence_ids": [], '
@@ -116,12 +118,16 @@ def pay(session_id: str = "default", **args: Any) -> ToolCall:
 
 
 def context(erp: ErpSnapshot, proposed: ToolCall) -> WriteContext:
-    return build_context(proposed, erp)
+    return build_context(proposed, erp, TODAY)
 
 
 def findings(erp: ErpSnapshot, proposed: ToolCall) -> dict[str, Finding]:
     """Run the shipped policy and return its findings by rule ID."""
-    outcome = load_policy().evaluate(context(erp, proposed))
+    ctx = context(erp, proposed)
+    outcome = load_policy().evaluate(ctx)
+    cited = {i for finding in outcome.findings for i in finding.evidence_ids}
+    bundle = collect(ctx, max_chars=0, cited=cited).bundle
+    assert cited <= {item.evidence_id for item in bundle.items}, "cited but not shown"
     return {finding.rule_id: finding for finding in outcome.findings}
 
 
@@ -146,7 +152,8 @@ def make_gate(engine: Engine, fake_erp: FakeErp) -> GateMaker:
 
     def build(*script: Any, **kwargs: Any) -> Gate:
         llm = FakeLLM(list(script) or [ALLOW] * 50)
-        gate = Gate(engine, fake_erp.adapter(), llm_factory=lambda role: llm, **kwargs)
+        options = {"llm_factory": lambda role: llm, "clock": lambda: TODAY, **kwargs}
+        gate = Gate(engine, fake_erp.adapter(), **options)
         gate.llm = llm  # type: ignore[attr-defined]
         return gate
 
