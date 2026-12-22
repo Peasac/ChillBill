@@ -55,6 +55,17 @@ tools return the affected record. Failures are MCP tool errors, HTTP 404 (not fo
   commits by design; catching them is the gate's job.
 - Every successful write appends a `CommitLogEntry` holding the arguments passed by the
   caller. For `post_invoice` it stores the effective `gl_account` and `tax_code`.
+- Return values: `post_invoice` returns the new `JournalEntry` (its `entry_id` is needed for a
+  reversal), `release_payment` the `Payment`, `reverse_journal_entry` the mirror entry.
+  `block_invoice` returns the `Invoice` and `update_vendor_bank` the `Vendor`.
+- Commit-log amounts are two-place strings (`"1234.50"`). Unblocking is logged as
+  `unblock_invoice`.
+- `gl_account` and `tax_code` overrides on `post_invoice` change the journal entry, not the
+  invoice record.
+- 409: reversing a reversal or an already reversed entry, or posting an invoice whose net plus
+  tax differs from gross. 422: unbalanced manual entries, non-positive payment amounts.
+- `get_goods_receipt` gives 404 for an unknown PO and an empty list for a PO without receipts.
+- Never expose `erp_mock` publicly: it has no authentication.
 
 ### ERP HTTP
 
