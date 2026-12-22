@@ -8,6 +8,10 @@
 | `erp_mock` | A lone surrogate or bare `NaN` in a JSON body gives 500 instead of 422 (nothing is written) | Fix during integration |
 | `erp_mock` | Unknown REST query parameters are ignored, so a misspelt filter returns every invoice | Fix during integration |
 | `erp_mock` | HTTP and MCP layers tested on SQLite only | Cover on Postgres in e2e |
+| `agents` | IBAN spacing or case counts as a deviation from the plan, so a correct payment reports `completed=False` (grades unaffected) | Fix during integration |
+| `agents` | A garbled ID can look like an ERP outage through the gate, which evals would exclude as infrastructure | Fix before the eval |
+| `agents` | A wrong payment held for approval can go unflagged when the correct one is sent in the same turn | Fix during integration |
+| `agents` | No repo test runs the agents against the real gate or pins the message wording they rely on | Add in e2e |
 
 ## Accepted
 
