@@ -249,16 +249,17 @@ test.runIf(linux)("parallel uploads to an approval path do not pile up in memory
   const headers = { "Content-Type": "application/json", "Transfer-Encoding": "chunked" };
   const chunk = Buffer.alloc(64_000, "x");
   const before = app.memory();
-  const uploads = Array.from({ length: 30 }, () => {
+  const uploads = Array.from({ length: 60 }, () => {
     const upload = request(`${app.base}/api/approvals/x/approve`, { method: "POST", headers });
     upload.on("error", () => {});
-    // 9 MB each, left open: with the default buffer this would keep 270 MB.
+    // 9 MB each, left open. Measured on Linux: 614 MB with the default buffer, about 45 MB with
+    // ours, plus up to 150 MB of garbage that is not collected yet.
     for (let i = 0; i < 140; i++) upload.write(chunk);
     return upload;
   });
   await new Promise((resolve) => setTimeout(resolve, 3000));
   const grown = app.memory() - before;
   for (const upload of uploads) upload.destroy();
-  expect(grown).toBeLessThan(150_000_000);
+  expect(grown).toBeLessThan(300_000_000);
   expect((await fetch(`${app.base}/health`)).status).toBe(200);
 });
