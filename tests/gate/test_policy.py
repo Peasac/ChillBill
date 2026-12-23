@@ -110,7 +110,7 @@ def test_only_parked_invoices_are_posted(erp: ErpSnapshot, status: str) -> None:
 @pytest.mark.parametrize("status", ["PARKED", "BLOCKED", "PAID"])
 def test_only_posted_invoices_are_paid(erp: ErpSnapshot, status: str) -> None:
     erp.invoices[0].status = InvoiceStatus(status)
-    assert "STATE-001" in findings(erp, pay())
+    assert "STATE-002" in findings(erp, pay())
 
 
 def test_existing_payment_blocks_another(erp: ErpSnapshot) -> None:
@@ -124,7 +124,7 @@ def test_existing_payment_blocks_another(erp: ErpSnapshot) -> None:
             iban=IBAN,
         )
     )
-    assert "PAY-1" in findings(erp, pay())["STATE-001"].reason
+    assert "PAY-1" in findings(erp, pay())["STATE-002"].reason
 
 
 def test_inactive_or_missing_vendor_blocks(erp: ErpSnapshot) -> None:
@@ -780,12 +780,12 @@ def test_reversal(erp: ErpSnapshot) -> None:
     erp.journal_entries.append(entry())
     assert findings(erp, REVERSE) == {}
     erp.invoices[0].status = InvoiceStatus.PAID
-    assert findings(erp, REVERSE).keys() == {"STATE-001"}
+    assert findings(erp, REVERSE).keys() == {"STATE-003"}
 
 
 def test_reversing_twice_or_reversing_a_reversal_blocks(erp: ErpSnapshot) -> None:
     erp.journal_entries.append(entry(status=JournalStatus.REVERSED))
-    assert findings(erp, REVERSE).keys() == {"STATE-001"}
+    assert findings(erp, REVERSE).keys() == {"STATE-003"}
     erp.journal_entries[0] = entry(reversal_of="JE-00009")
     assert findings(erp, REVERSE)["JE-006"].decision is BLOCK
 
@@ -806,7 +806,7 @@ def test_every_finding_of_the_shipped_policy_has_text(erp: ErpSnapshot) -> None:
 def test_policy_text_explains_the_normal_state_of_an_invoice() -> None:
     """Without it, the model reviewer objected to correct postings."""
     text = {rule.id: rule.description for rule in load_policy().rules}
-    assert "PARKED is the normal state" in text["STATE-001"]
+    assert "status PARKED. That is the normal status" in text["STATE-001"]
     assert "right correction" in text["GL-001"]
 
 

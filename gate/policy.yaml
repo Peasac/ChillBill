@@ -36,15 +36,24 @@ rules:
     decision: BLOCK
     applies_to: [block_invoice, post_invoice, release_payment, reverse_journal_entry, update_vendor_bank]
     description: The record being written to must exist.
+  # One check, worded per tool: a small model misreads a sentence that covers them all.
   - id: STATE-001
     check: legal_state
     decision: BLOCK
-    applies_to: [block_invoice, post_invoice, release_payment, reverse_journal_entry]
-    # Spelled out for the LLM, which otherwise takes PARKED for a stop sign.
+    applies_to: [block_invoice, post_invoice]
     description: >-
-      The record must be in the state that the write needs. PARKED is the normal state of
-      a new invoice, not a warning: posting and blocking need a PARKED invoice, paying
-      needs a POSTED one, and only a live journal entry can be reversed.
+      The invoice must have the status PARKED. That is the normal status of a new invoice
+      and not a warning. Any other status is a reason to object.
+  - id: STATE-002
+    check: legal_state
+    decision: BLOCK
+    applies_to: [release_payment]
+    description: The invoice must have the status POSTED, which is normal before a payment, and no payment yet.
+  - id: STATE-003
+    check: legal_state
+    decision: BLOCK
+    applies_to: [reverse_journal_entry]
+    description: The journal entry must be live, and its invoice not paid.
 
   # Master data and invoice integrity
   - id: VENDOR-001
