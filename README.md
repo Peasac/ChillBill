@@ -292,5 +292,5 @@ the [threats to validity](docs/paper_outline.md#8-threats-to-validity) before us
 
 ## Deployment
 
-[deploy/README.md](deploy/README.md) has the steps for Railway with a Neon database, and the
-protections that a public instance needs.
+[deploy/README.md](deploy/README.md) has the steps for free hosting on Render and for
+Railway, both with a Neon database, and the protections that a public instance needs.

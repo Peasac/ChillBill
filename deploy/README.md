@@ -1,7 +1,8 @@
 # Deploying ChillBill
 
-Railway runs the three services and Neon holds the database. You run every command that
-logs in, spends money or handles a secret. Never paste a secret into a chat, an issue or a
+There are two ways: [free on Render](#free-hosting-on-render), or
+[Railway](#1-neon-database), which costs a little and stays awake. Both keep their data in
+Neon. You run every step that logs in, spends money or handles a secret. Never paste a secret into a chat, an issue or a
 file in this repository.
 
 ## What protects a public deployment
@@ -35,12 +36,60 @@ Limits to know:
 - The sandbox shares the database with your own sessions. Use a separate Neon project if you
   ever keep anything there that matters.
 
+## Free hosting on Render
+
+`render.yaml` runs all three services in one container on Render's free plan. The ERP and the
+gate listen only inside the container, so the website is the only thing on the internet.
+
+What you give up:
+
+- The site sleeps after 15 minutes without visitors. The next visitor waits a minute or two.
+- A restart ends all sandboxes. The database keeps your own sessions.
+- Agents from outside cannot connect, because MCP is not published. The demo works.
+- Speed is modest: the plan has a tenth of a CPU and 512 MB. A demo run used 366 MB here.
+
+Steps:
+
+1. **Neon.** Follow [section 1](#1-neon-database), in the Singapore region like `render.yaml`.
+2. **Gemini.** Create a key at <https://aistudio.google.com/apikey>, in a project without billing,
+   so that it can never cost anything. Google may use what is sent on the free tier; the demo sends
+   only invented data. Look up which low-cost model has a free quota for your project and note
+   its exact name.
+3. **Render.** Sign up at <https://render.com> with GitHub and allow access to this repository only.
+   Click **New > Blueprint** and choose the repository.
+4. Fill in what Render asks for. Never put these values in a file or a chat.
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | the Neon string |
+   | `GEMINI_API_KEY` | your key |
+   | `UI_PASSWORD` | the approvers' password, at least 12 characters |
+   | `AGENT_MODEL`, `VERIFIER_MODEL` | the model name from step 2, twice |
+
+5. Click **Deploy Blueprint**, check that the plan says **Free**, and wait for **Live**.
+6. Open the address, start a sandbox and run each demo task once.
+7. Check that addresses cannot be forged. This sends seven wrong logins, each with an invented
+   address. The last line must **not** contain `wrong_password`. If it does, the limits do not
+   work: suspend the service.
+
+   ```
+   SITE=https://YOUR-SITE
+   for i in $(seq 7); do curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" \
+     -H "Origin: $SITE" -H "CF-Connecting-IP: 9.9.9.$i" \
+     -d "password=wrong-password" $SITE/api/login; done
+   ```
+
+`LLM_DAILY_CALL_CAP` is 200 a day. Lower it if your free Gemini quota is smaller. When either
+limit is reached, writes that the model should review wait for a person. New commits deploy by
+themselves once all tests pass.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `Dockerfile.python` | `erp_mock` and `gate`, one build with two targets |
 | `Dockerfile.ui` | `ui` |
+| `Dockerfile.free`, `all_in_one.py` | all services in one container, for free hosting; settings in `render.yaml` |
 | `railway/railway.ts` | Railway settings: builds, health checks, restarts, variables |
 | `compose.prod.yml` | local check of the production setup |
 | `compose.erp-port.yml` | publishes the ERP on `127.0.0.1:8001` for local work |

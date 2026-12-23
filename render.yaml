@@ -1,0 +1,46 @@
+# Free hosting on Render: one container with all three services. See deploy/README.md.
+services:
+  - type: web
+    name: chillbill
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/Dockerfile.free
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      # Render asks for these five when you create the Blueprint.
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: UI_PASSWORD
+        sync: false
+      # A current low-cost Gemini model with a free quota.
+      - key: AGENT_MODEL
+        sync: false
+      - key: VERIFIER_MODEL
+        sync: false
+      - key: APP_ENV
+        value: production
+      - key: SANDBOX_MODE
+        value: "1"
+      - key: SANDBOX_MAX_SESSIONS
+        value: "10"
+      - key: DEMO_MAX_CONCURRENT
+        value: "1"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: GATE_MODE
+        value: chillbill_full
+      - key: ALLOW_MODE_OVERRIDE
+        value: "0"
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_TEMPERATURE
+        value: "0"
+      - key: LLM_TIMEOUT_S
+        value: "60"
+      - key: LLM_DAILY_CALL_CAP
+        value: "200"
