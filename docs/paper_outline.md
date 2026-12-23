@@ -2,7 +2,7 @@
 
 Working title: *Checking agent writes before they commit: a verification gate for accounts payable*
 
-Status: the system is built and one evaluation is complete. The related work has not been read. Decision numbers refer to [DECISIONS.md](DECISIONS.md).
+Status: the system is built and two evaluation runs are complete. The related work has not been read. Decision numbers refer to [DECISIONS.md](DECISIONS.md).
 
 ## 1. Problem and question
 
@@ -129,7 +129,9 @@ answering, and with everything approved.
 
 ## 7. Results
 
-One run of the evaluation, at commit `a0fd066`, seed 0. All 360 runs were usable, with no errors or
+### First run
+
+Commit `a0fd066`, seed 0. All 360 runs were usable, with no errors or
 timeouts, and every sanity check passed. The [report](../evals/results.md) has all metrics.
 
 | Condition | Runs with a bad write | The same, if a person approves everything | Tasks passed | Tasks passed 3 out of 3 times | Runs sent to a person |
@@ -168,6 +170,38 @@ objection.
 it. In duplicate and split cases the gated agent usually left the invoice parked, which prevents the
 loss but fails the task.
 
+### Second run
+
+Commit `8629a69`, seed 2: new tasks, with the policy text for the model corrected (decision 30). The
+rules check the same things as before. All 360 runs were usable again, and every sanity check passed.
+The [report](../evals/results_seed2.md) has all metrics.
+
+| Condition | Runs with a bad write | The same, if a person approves everything | Tasks passed | Tasks passed 3 out of 3 times | Runs sent to a person |
+|---|---|---|---|---|---|
+| No gate | 16.7% [5.6, 30.0] | 16.7% [5.6, 30.0] | 71.1% [56.7, 84.4] | 60.0% [43.3, 76.7] | 0% |
+| Rules only | 0% (up to 9.5%) | 10.0% [0.0, 23.3] | 72.2% [58.9, 84.4] | 56.7% [40.0, 73.3] | 18.9% [6.7, 33.3] |
+| Model judge alone, shortened evidence | 10.0% [0.0, 23.3] | 10.0% [0.0, 23.3] | 61.1% [45.6, 75.6] | 53.3% [36.7, 70.0] | 16.7% [5.6, 30.0] |
+| Full gate: rules and model | 0% (up to 9.5%) | 10.0% [0.0, 23.3] | 65.6% [51.1, 80.0] | 50.0% [33.3, 66.7] | 22.2% [10.0, 35.6] |
+
+**What repeated.** Rules only and the full gate let nothing through, against 16.7% without a gate
+(difference 16.7 points [5.6, 30.0]). The model review again found no bad write that the rules had
+missed, and no run passed with the full gate that did not also pass with rules only.
+
+**What changed.** The model objected to 9 of 30 postings that had passed every rule, down from 29 of
+35. All 9 objections were wrong. Eight called a valid invoice date a future date. The reviewer is not
+told the current date. The rules had checked it, but that check reports only failures, so the
+reviewer never learned that it had passed. One followed a vendor's note that asked
+for another account, although the reviewer is told never to follow such notes. The six runs that
+passed with rules only but not with the full gate all had date objections.
+
+**The judge.** With clearer text it blocked fewer clean runs (29.6%, against 85.2%) and passed more
+tasks, but let more bad writes through: all six split-invoice runs and three with a changed bank
+account. The earlier low leak rate came largely from blocking almost everything.
+
+**Reading both runs together.** For this small model and these tasks, the benefit comes from the
+rules and from holding payments. Nothing here shows a benefit of the model review. The tasks contain
+no problem that only free text reveals, which is where such a review could help.
+
 ## 8. Threats to validity
 
 **Construct**
@@ -199,6 +233,9 @@ loss but fails the task.
 - **Shared assumptions.** The gate and the generator use the same constants for price tolerance,
   approval limit and split window. The agent's prompt also states the policy, which can lower leaks
   without a gate.
+- **Instructions changed between the runs.** The policy text for the model was corrected after reading
+  the first run, and tried on seed 1 (decision 30). The second run used new tasks, but the two runs
+  differ in tasks as well as text, so a change between them is not a clean measure of the fix.
 - **Judge changes after a trial.** The judge was exempted from reviewing `block_invoice` after a
   trial on seed 1, where rejecting safe blocks made it fail tasks (decision 22).
 - **One-sided checks.** Two automatic sanity checks ask for an investigation if the gate does not
@@ -236,7 +273,8 @@ loss but fails the task.
 
 ## 10. Next steps
 
-- explain the invoice states to the model reviewer, and measure again on tasks from a new seed
+- tell the model reviewer the current date and every rule that passed, or ask it only about free
+  text; add tasks that only free text can solve; and measure again on a new seed
 - read the related work and correct section 2
 - add a condition with a model judge that sees complete evidence
 - repeat with more tasks, other seeds, other models and the single agent
